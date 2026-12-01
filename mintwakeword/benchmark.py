@@ -1,0 +1,171 @@
+"""Replay a speaker-disjoint, phrase-annotated benchmark at a fixed threshold."""
+
+import argparse
+from collections import defaultdict, deque
+import hashlib
+import json
+import math
+from pathlib import Path
+
+from .audio import RATE, read_pcm, wav_samples
+from .detect import scan_wav_stream
+from .package import MAX_BYTES, Wake
+
+
+def match(ends, emissions, early, late):
+    """Match the earliest available annotation to each event, at most once."""
+    remaining = deque(ends)
+    delays = []
+    for emitted in sorted(emissions):
+        while remaining and remaining[0] + late < emitted:
+            remaining.popleft()
+        if remaining and remaining[0] - early <= emitted:
+            delays.append(emitted - remaining.popleft())
+    return delays
+
+
+def upper_95(count, hours):
+    """Conservative one-sided bound under a Poisson counting model."""
+    if not hours:
+        return None
+    limit = -math.log(0.05)
+    if not count:
+        return limit / hours
+    # Invert the Poisson lower-tail Chernoff bound for the expected count.
+    lo, hi = float(count), 2 * (count + limit)
+    for _ in range(54):
+        mid = (lo + hi) / 2
+        if (mid - count) - count * math.log(mid / count) < limit:
+            lo = mid
+        else:
+            hi = mid
+    return hi / hours
+
+
+def _digest(wav):
+    count = remaining = wav_samples(wav)
+    if not count:
+        raise ValueError("empty recording")
+    digest = hashlib.sha256()
+    while remaining:
+        n = min(remaining, 65536)
+        digest.update(read_pcm(wav, n))
+        remaining -= n
+    wav.seek(0)
+    return count / RATE, digest.digest()
+
+
+def _text(row, key):
+    value = row.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key} must be a nonempty string")
+    return value.strip()
+
+
+def _manifest(path):
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("expected a nonempty JSON array of recordings")
+    speakers, digests = {}, set()
+    for index, row in enumerate(rows, 1):
+        try:
+            if not isinstance(row, dict):
+                raise ValueError("expected an object")
+            recording = path.parent / _text(row, "wav")
+            split, kind = _text(row, "split"), _text(row, "kind")
+            if split not in ("dev", "test") or kind not in ("positive", "near_miss", "background"):
+                raise ValueError("invalid split or kind")
+            accent = "unspecified"
+            if "accent" in row:
+                accent = _text(row, "accent")
+            if kind != "background" or "speaker" in row:
+                speaker = _text(row, "speaker")
+                if speakers.setdefault(speaker, split) != split:
+                    raise ValueError(f"speaker {speaker!r} appears in both splits")
+            with recording.open("rb") as wav:
+                seconds, digest = _digest(wav)
+            if digest in digests:
+                raise ValueError("duplicate PCM audio")
+            digests.add(digest)
+            ends = row.get("ends_s", [])
+            if (not isinstance(ends, list) or bool(ends) != (kind == "positive")
+                    or any(type(t) not in (int, float) or not 0 < t <= seconds for t in ends)
+                    or any(a >= b for a, b in zip(ends, ends[1:]))):
+                raise ValueError("positive ends_s must be strictly increasing times inside the recording; negatives have none")
+            yield recording, split, kind, accent, ends
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"manifest row {index}: {exc}") from exc
+
+
+def _summary(rows):
+    target_count = false_wakes = unmatched = near_clips = near_accepts = 0
+    seconds = 0.0
+    delays = []
+    for kind, length, ends, events, matched in rows:
+        if kind == "positive":
+            target_count += len(ends)
+            delays.extend(matched)
+            unmatched += len(events) - len(matched)
+        elif kind == "near_miss":
+            near_clips += 1
+            near_accepts += bool(events)
+        else:
+            seconds += length
+            false_wakes += len(events)
+    hours = seconds / 3600
+    delays.sort()
+    misses = target_count - len(delays)
+    return dict(targets=target_count, misses=misses,
+                miss_rate=misses / target_count if target_count else None,
+                unmatched_positive_wakes=unmatched,
+                phrase_end_p95_s=delays[math.ceil(0.95 * len(delays)) - 1] if delays else None,
+                near_miss_clips=near_clips, near_miss_false_accepts=near_accepts,
+                background_hours=hours, background_false_wakes=false_wakes,
+                false_wakes_per_hour=false_wakes / hours if hours else None,
+                false_wakes_per_hour_upper_95=upper_95(false_wakes, hours))
+
+
+def run(manifest, split, replay, *, early=0.2, late=1.0):
+    """Replay one split using a callback returning (duration, emitted times)."""
+    if split not in ("dev", "test") or not all(math.isfinite(t) and t >= 0 for t in (early, late)):
+        raise ValueError("invalid split or matching window")
+    rows, groups = [], defaultdict(list)
+    for recording, label, kind, accent, ends in list(_manifest(Path(manifest))):
+        if label != split:
+            continue
+        duration, emissions = replay(recording)
+        events = list(emissions)
+        row = (kind, duration, ends, events, match(ends, events, early, late))
+        rows.append(row)
+        groups[accent].append(row)
+    if not rows:
+        raise ValueError(f"no recordings for split {split!r}")
+    return dict(split=split, early_s=early, late_s=late, overall=_summary(rows),
+                by_accent={name: _summary(group) for name, group in groups.items()})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--split", required=True, choices=("dev", "test"))
+    args = parser.parse_args()
+    try:
+        with args.package.open("rb") as package:
+            package_bytes = package.read(MAX_BYTES + 1)
+        wake = Wake._decode(package_bytes)
+
+        def replay(path):
+            with path.open("rb") as wav:
+                duration, _, events = scan_wav_stream(wake, wav)
+            return duration, (event.emitted_s for event in events)
+
+        report = run(args.manifest, args.split, replay)
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"benchmark: {exc}\n")
+    report.update(package_sha256=hashlib.sha256(package_bytes).hexdigest(), threshold=wake.threshold)
+    print(json.dumps(report, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

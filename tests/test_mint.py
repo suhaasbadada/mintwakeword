@@ -226,6 +226,9 @@ class CoreTests(unittest.TestCase):
             recording, negative = (root / name for name in ("constant.wav", "neg.wav"))
             for clip in (recording, negative):
                 clip.write_bytes(wav_bytes(len(pcm), fmt, pcm))
+            manifest = root / "benchmark.json"
+            manifest.write_text(json.dumps([dict(wav=recording.name, split="test", kind="positive",
+                                                 speaker="test-speaker", ends_s=[0.2])]))
             for threshold, wakes in ((3.0, 0), (5.0, 1)):
                 with self.subTest(threshold=threshold):
                     package = root / f"{threshold}.wake"
@@ -238,6 +241,12 @@ class CoreTests(unittest.TestCase):
                     self.assertEqual(python["threshold"], threshold)
                     self.assertEqual(python["best_distance"], 4.0)
                     self.assertEqual([event["distance"] for event in python["events"]], [4.0] * wakes)
+                    bench = subprocess.run([sys.executable, "-m", "mintwakeword.benchmark",
+                                            str(package), str(manifest), "--split", "test"],
+                                           capture_output=True, text=True, check=True)
+                    benchmark = json.loads(bench.stdout)
+                    self.assertEqual(benchmark["threshold"], threshold)
+                    self.assertEqual(benchmark["overall"]["misses"], 1 - wakes)
                     if rust := os.environ.get("MINTWAKEWORD_RUST_BIN"):
                         native = subprocess.run([rust, str(package), str(recording)], capture_output=True,
                                                 text=True, check=True)

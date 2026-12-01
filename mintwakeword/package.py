@@ -80,7 +80,10 @@ class Wake:
     @classmethod
     def load(cls, path):
         with open(path, "rb") as source:
-            data = source.read(MAX_BYTES + 1)
+            return cls._decode(source.read(MAX_BYTES + 1))
+
+    @classmethod
+    def _decode(cls, data):
         if not HEADER.size + 32 <= len(data) <= MAX_BYTES:
             raise ValueError("invalid .wake size")
         magic, version, dims, frame, hop, count, rate, threshold = HEADER.unpack_from(data)
