@@ -223,10 +223,9 @@ class CoreTests(unittest.TestCase):
         template = bytes([16]) * 240
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp)
-            recording, negative, silence = (root / name for name in ("constant.wav", "neg.wav", "silent.wav"))
+            recording, negative = (root / name for name in ("constant.wav", "neg.wav"))
             for clip in (recording, negative):
                 clip.write_bytes(wav_bytes(len(pcm), fmt, pcm))
-            silence.write_bytes(wav_bytes(len(pcm), fmt))
             for threshold, wakes in ((3.0, 0), (5.0, 1)):
                 with self.subTest(threshold=threshold):
                     package = root / f"{threshold}.wake"
@@ -260,8 +259,10 @@ class CoreTests(unittest.TestCase):
                     self.assertEqual(metrics["false_accept_fraction"], wakes)
                     self.assertEqual(metrics["false_wakes"], wakes)
             override = json.loads(cli("evaluate", root / "3.0.wake", "--positive", recording,
-                                      "--negative", silence, "--threshold", "5").stdout)
-            self.assertEqual((override["threshold"], override["missed_positive_clips"]), (5.0, 0))
+                                      "--negative", negative, "--threshold", "5").stdout)
+            self.assertEqual((override["threshold"], override["missed_positive_clips"],
+                              override["false_accept_fraction"], override["false_wakes"]),
+                             (5.0, 0, 1.0, 1))
 
     def test_evaluation_rejects_file_aliases_within_and_across_labels(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
@@ -611,6 +612,20 @@ class CoreTests(unittest.TestCase):
                 self.assertFalse(marker.exists())
 
 
+def v1_reference_template(pcm):
+    windows = np.array([pcm[i:i + 400] for i in range(0, len(pcm) - 399, 160)]) / 32768
+    power = np.abs(np.fft.rfft(windows * np.hamming(400), n=512)) ** 2 / 512
+    bins = 2595 * np.log10(1 + np.fft.rfftfreq(512, 1 / 16000) / 700)
+    edges = np.linspace(*(2595 * np.log10(1 + np.array([50, 7600]) / 700)), 28)
+    triangles = np.array([np.interp(bins, edges[i:i + 3], [0, 1, 0], left=0, right=0)
+                          for i in range(26)])
+    mel_power = (power[:, None, :] * triangles).sum(axis=-1)
+    bands = np.log(np.maximum(mel_power, 1e-12))
+    angles = np.pi * np.outer(np.arange(26) + 0.5, np.arange(1, 13)) / 26
+    cepstra = (bands[:, :, None] * np.cos(angles)).sum(axis=1) * np.sqrt(2 / 26)
+    return np.clip(np.rint(8 * (cepstra - cepstra.mean(axis=0))), -127, 127).astype(np.int8)
+
+
 @unittest.skipUnless(shutil.which("flite"), "requires Flite 2.2")
 class EndToEnd(unittest.TestCase):
     def test_generate_uses_requested_pronunciation(self):
@@ -632,9 +647,14 @@ class EndToEnd(unittest.TestCase):
                         raw = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
                     start = int(np.argmax(abs(raw.astype(np.int32))) - np.argmax(abs(actual.astype(np.int32))))
                     self.assertGreaterEqual(start, 0)
-                    np.testing.assert_array_equal(actual, raw[start:start + len(actual)])
+                    crop = raw[start:start + len(actual)]
+                    np.testing.assert_array_equal(actual, crop)
+                    expected = v1_reference_template(crop)
+                    for artifact in (package, single):
+                        np.testing.assert_array_equal(Wake.load(artifact).template, expected,
+                                                      err_msg=artifact.name)
                     self.assertEqual(package.read_bytes(), single.read_bytes())
-                    templates.append(Wake.load(package).template)
+                    templates.append(expected)
             if len(templates) == 2:
                 self.assertFalse(np.array_equal(*templates))
 
