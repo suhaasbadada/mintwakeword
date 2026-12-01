@@ -4,15 +4,46 @@
 
 The `Hey Nova` example generated a 770-byte package (SHA-256 `2b2a338e460b601b9c9551959ab22a5d9a7101677bd20f22cdbbdd27b703d890`) on Apple Silicon with Homebrew Flite 2.2 `kal16` and NumPy 2.2.6. Its synthesized reference scored 0 at the best alignment. The automated smoke test puts two instances into a longer WAV, reduces the amplitude of one, asserts event timing and silence rejection, and compares output with and without alternate PCM chunk boundaries. This does not measure human recognition.
 
+In separate target-absent playback at the default `Hey Nova` threshold of **2.0**, Python and Rust each emitted **two false wakes on synthesized `Hey Noah` and two on synthesized `Hey Nora`**. This is an observed failure on synthetic audio, not a false-wake rate or a substitute for the planned study with human speakers.
+
 ## Initial human-speech result: no-go at the default threshold
 
 Development-only check using the first 12 files by name from each of `audio/view glass` (target) and `audio/smart mirror` (non-target) in the [Picovoice wake-word benchmark](https://github.com/Picovoice/wake-word-benchmark). Each was converted with `ffmpeg -ac 1 -ar 16000 -c:a pcm_s16le`; none of these recordings are bundled. With `v y uw g l ae s`, `kal16`, and threshold **2.0**, the baseline missed **12/12** target files and triggered on **0/12** non-target files. Target best distances: 2.781–6.108; non-target: 5.010–6.421. This small, clip-based check is not evidence of an always-on false-wakes/hour rate.
 
-On the same development clips, changing the reference voice to `awb` and using a retrospectively selected threshold of 3.5 would catch 11/12 target clips and trigger on 0/12 non-target clips. With that setting held fixed, a second set (filenames 13–32 in each directory, pinned to [8491919](https://github.com/Picovoice/wake-word-benchmark/tree/84919190fb1891bf0936dcb577d9268e467f876f/audio)) yielded **12/20 detections and 1/20 false accepts**. The split is by filename, not verified disjoint by speaker. These are not near-homophones or accent-labeled clips, and this is not a result for `Hey Nova`. The tuned setting still failed the pilot miss-rate bar.
+On the same development clips, generating the reference with `--voice awb` (requires that voice in your Flite build) and using a retrospectively selected `--threshold 3.5` would catch 11/12 target clips and trigger on 0/12 non-target clips. With that setting held fixed, a second set (filenames 13–32 in each directory, pinned to [8491919](https://github.com/Picovoice/wake-word-benchmark/tree/84919190fb1891bf0936dcb577d9268e467f876f/audio)) yielded **12/20 detections and 1/20 false accepts**. The split is by filename, not verified disjoint by speaker. These are not near-homophones or accent-labeled clips, and this is not a result for `Hey Nova`. The tuned setting still failed the pilot miss-rate bar.
+
+## Labeled replay
+
+```sh
+uv run mintwakeword evaluate hey_nova.wake --positive nova.wav --negative speech.wav
+```
+
+Repeat either flag to add clips. At least one nonempty WAV is required for each label, and each input must be a distinct file across both labels. Each clip starts with a fresh detector. A positive clip is missed if it produces no wake; a negative clip is falsely accepted if it produces at least one. The report also counts every wake on negative clips and sums their duration as `negative_hours`. These are clip-based results, not an always-on false-wakes/hour measurement.
+
+`evaluate` uses the package's stored threshold by default. Pass `--threshold` to try a different threshold on both sets of clips without changing the package.
+
+## Annotated benchmark
+
+For phrase-level results, create a JSON manifest with relative paths to mono 16 kHz PCM16 WAVs. Use pseudonymous speaker IDs and only include accent labels participants agreed to share. `ends_s` lists the annotated ends of **all** target phrases in a positive recording; omit it for negatives.
+
+```json
+[
+  {"wav":"dev.wav","split":"dev","kind":"positive","speaker":"p01","ends_s":[1.42]},
+  {"wav":"command.wav","split":"test","kind":"positive","speaker":"p02","accent":"Irish English","ends_s":[1.63,4.91]},
+  {"wav":"hey-noah.wav","split":"test","kind":"near_miss","speaker":"p02","accent":"Irish English"},
+  {"wav":"conversation.wav","split":"test","kind":"background"}
+]
+```
+
+```sh
+uv run --locked python -m mintwakeword.benchmark hey_nova.wake benchmark.json --split test
+```
+
+The command validates both splits, rejects speaker ID overlap and exact PCM duplicates, and replays only the selected split. It reports misses, unmatched wakes in positive recordings, near-miss clip false accepts, and background wakes/hour separately, overall and by supplied accent. It matches each event to at most one phrase end, up to 200 ms early or 1 s late. The p95 is signed audio-timeline delay for matched events only, not microphone or wall-clock latency. Background is streamed continuously within each WAV, with detector state reset between recordings. The one-sided 95% upper bound assumes Poisson counts (exact at zero, conservative otherwise). The tool cannot verify that speaker labels are accurate or detect overlap between excerpts from the same source; keep source sessions disjoint yourself.
 
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
-2. Tune the template voice and threshold on development only. Freeze both for an independent test. Annotate intended phrase ends and match each to at most one event in a fixed window. `evaluate` provides clip-level counts, not annotation matching.
+2. Tune the template voice and threshold on development only. Freeze both for an independent test using the annotated benchmark above.
 3. Stream at least 20 hours of unique target-absent recordings through the same detector; record false wakes/hour and uncertainty. Include conversations, media, and silence; report scripted near misses separately. With zero false wakes over H hours, the one-sided 95% Poisson bound is approximately 3/H. For source material see [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) and [CHiME-6](https://openslr.org/150); respect their terms.
 4. Proposed pilot gate: ≤15% misses and a 95% upper bound ≤0.5 false wakes/hour at one locked operating point, p95 phrase-end latency ≤500 ms on target hardware. Report counts and uncertainty separately for each claimed accent group; do not hide a failing group in a pooled average or claim support for unsampled accents. If no setting meets both accuracy criteria, compare a small deterministic bank of pronunciation variants with a fixed acoustic-model keyphrase detector on the same split. Recalibrate any template bank as a unit: trying more variants also increases chances for false wakes. Do not train a model per phrase or present synthetic self-matches as human accuracy.

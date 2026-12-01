@@ -3,35 +3,77 @@
 import argparse
 import hashlib
 import json
-import math
+import os
+import stat
 import sys
-import wave
+from contextlib import ExitStack
 from dataclasses import asdict
-from pathlib import Path
+from functools import partial
+from io import BytesIO
 from subprocess import SubprocessError
 
 from .audio import RATE, write_wav
-from .detect import Detector, scan_wav
+from .detect import Detector, scan_wav_stream
 from .generate import DEFAULT_THRESHOLD, VOICE, VOICES, compile_phrase
 from .package import Wake
 
 
-def _replay(wake, path, threshold):
-    duration, best, events = scan_wav(wake, path, threshold)
+OUTPUT_ALIAS_ERROR = "package and reference WAV outputs must be distinct files"
+
+
+def _replay(wake, path, threshold=None, *, seen=None):
+    with open(path, "rb") as wav:
+        if seen is not None:
+            stat = os.fstat(wav.fileno())
+            identity = stat.st_dev, stat.st_ino
+            if identity in seen:
+                raise ValueError("each evaluation WAV must be a distinct file")
+            seen.add(identity)
+        duration, best, events = scan_wav_stream(wake, wav, threshold)
     return {"duration_s": duration, "best_distance": best,
             "events": [asdict(event) for event in events]}
 
 
-def _listen(wake, threshold, device):
+def _open_existing_output(path, flags):
+    return os.open(path, (flags & ~(os.O_TRUNC | os.O_CREAT)) | os.O_NONBLOCK)
+
+
+def _write_pair(output, reference, encoded, pcm):
+    with BytesIO() as wav:
+        write_wav(wav, pcm)
+        payloads = (encoded, wav.getvalue())
+
+    with ExitStack() as stack:
+        handles = {}
+        for path in (output, reference):
+            try:
+                handle = stack.enter_context(open(path, "wb", opener=_open_existing_output))
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ValueError(f"output must be a regular file: {path!r}")
+            handles[path] = handle
+        for path in (output, reference):
+            if path not in handles:
+                handles[path] = stack.enter_context(open(path, "xb"))
+        package, wav = handles[output], handles[reference]
+        if os.path.samestat(os.fstat(package.fileno()), os.fstat(wav.fileno())):
+            raise ValueError(OUTPUT_ALIAS_ERROR)
+        for handle, data in zip((package, wav), payloads, strict=True):
+            handle.write(data)
+            handle.truncate()
+
+
+def _listen(wake):
     try:
         import sounddevice
     except (ImportError, OSError) as error:
         raise ValueError("microphone mode needs the mic extra and PortAudio") from error
-    detector = Detector(wake, threshold)
+    detector = Detector(wake)
     try:
-        with sounddevice.RawInputStream(device=device, samplerate=RATE, channels=1,
+        with sounddevice.RawInputStream(samplerate=RATE, channels=1,
                                         dtype="int16") as stream:
-            print(f"Listening for {wake.metadata['phrase']} (Ctrl-C to stop)", file=sys.stderr)
+            print(f"Listening for {wake.metadata['phrase']!r} (Ctrl-C to stop)", file=sys.stderr)
             while True:
                 data, overflow = stream.read(800)
                 if overflow:
@@ -54,13 +96,11 @@ def _listen(wake, threshold, device):
 def _evaluate(args, wake):
     if not args.positive or not args.negative:
         raise ValueError("evaluate requires at least one --positive and one --negative WAV")
-    paths = [path.resolve() for path in args.positive + args.negative]
-    if len(paths) != len(set(paths)):
-        raise ValueError("each evaluation WAV must have a distinct path")
-    positives = [_replay(wake, path, args.threshold) for path in args.positive]
-    negatives = [_replay(wake, path, args.threshold) for path in args.negative]
-    hours = sum(r["duration_s"] for r in negatives) / 3600
-    if hours <= 0 or any(r["duration_s"] <= 0 for r in positives + negatives):
+    seen = set()
+    threshold = wake.threshold if args.threshold is None else args.threshold
+    positives = [_replay(wake, path, threshold, seen=seen) for path in args.positive]
+    negatives = [_replay(wake, path, threshold, seen=seen) for path in args.negative]
+    if any(r["duration_s"] <= 0 for r in positives + negatives):
         raise ValueError("evaluation clips must not be empty")
     misses = sum(not r["events"] for r in positives)
     false_clips = sum(bool(r["events"]) for r in negatives)
@@ -68,53 +108,55 @@ def _evaluate(args, wake):
     return {"positive_clips": len(positives), "missed_positive_clips": misses,
             "false_reject_fraction": misses / len(positives), "negative_clips": len(negatives),
             "false_accept_fraction": false_clips / len(negatives), "false_wakes": wakes,
-            "negative_hours": hours, "false_wakes_per_hour": wakes / hours,
-            "false_wakes_per_hour_upper_95_if_zero": -math.log(0.05) / hours if not wakes else None}
+            "negative_hours": sum(r["duration_s"] for r in negatives) / 3600,
+            "threshold": threshold}
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="mintwakeword")
-    commands = parser.add_subparsers(dest="command", required=True)
+    exact_parser = partial(argparse.ArgumentParser, allow_abbrev=False)
+    parser = exact_parser(prog="mintwakeword")
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=exact_parser)
     generate = commands.add_parser("generate", help="synthesize explicit phones and compile a .wake file")
     generate.add_argument("phrase")
     generate.add_argument("--phones", required=True)
-    generate.add_argument("-o", "--output", required=True, type=Path)
-    generate.add_argument("--reference-wav", type=Path)
+    generate.add_argument("-o", dest="output", required=True)
+    generate.add_argument("--reference-wav")
     generate.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     generate.add_argument("--voice", choices=VOICES, default=VOICE)
     detect = commands.add_parser("detect", help="replay a WAV and report timestamped wake events")
-    detect.add_argument("package", type=Path)
-    detect.add_argument("wav", type=Path)
-    detect.add_argument("--threshold", type=float)
+    detect.add_argument("package")
+    detect.add_argument("wav")
     listen = commands.add_parser("listen", help="listen live on a 16 kHz-capable microphone")
-    listen.add_argument("package", type=Path)
-    listen.add_argument("--device", help="PortAudio device name substring")
-    listen.add_argument("--threshold", type=float)
+    listen.add_argument("package")
     evaluate = commands.add_parser("evaluate", help="score labeled positive and negative WAVs")
-    evaluate.add_argument("package", type=Path)
-    evaluate.add_argument("--positive", type=Path, action="append", default=[])
-    evaluate.add_argument("--negative", type=Path, action="append", default=[])
+    evaluate.add_argument("package")
+    evaluate.add_argument("--positive", action="append", default=[])
+    evaluate.add_argument("--negative", action="append", default=[])
     evaluate.add_argument("--threshold", type=float)
     args = parser.parse_args(argv)
     try:
         if args.command == "generate":
-            if args.reference_wav and args.output.resolve() == args.reference_wav.resolve():
-                raise ValueError("package and reference WAV output paths must differ")
+            if args.output == args.reference_wav:
+                raise ValueError(OUTPUT_ALIAS_ERROR)
             wake, pcm = compile_phrase(args.phrase, args.phones, args.threshold, args.voice)
             encoded = wake.encode()
-            args.output.write_bytes(encoded)
-            if args.reference_wav:
-                write_wav(args.reference_wav, pcm)
+            if args.reference_wav is None:
+                with open(args.output, "wb") as output:
+                    output.write(encoded)
+            else:
+                _write_pair(args.output, args.reference_wav, encoded, pcm)
             report = {"size_bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}
         else:
             wake = Wake.load(args.package)
             if args.command == "listen":
-                return _listen(wake, args.threshold, args.device)
-            report = (_replay(wake, args.wav, args.threshold) if args.command == "detect"
-                      else _evaluate(args, wake))
-            report["threshold"] = wake.threshold if args.threshold is None else args.threshold
+                return _listen(wake)
+            if args.command == "detect":
+                report = _replay(wake, args.wav)
+                report["threshold"] = wake.threshold
+            else:
+                report = _evaluate(args, wake)
         print(json.dumps(report, indent=2, allow_nan=False))
         return 0
-    except (OSError, ValueError, EOFError, wave.Error, SubprocessError) as error:
+    except (OSError, ValueError, SubprocessError) as error:
         print(f"mintwakeword: {error}", file=sys.stderr)
         return 2

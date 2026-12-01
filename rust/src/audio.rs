@@ -60,11 +60,13 @@ impl Frontend {
     pub(crate) fn extract(&mut self, frame: &[u8]) -> (Features, bool) {
         let mut energy = 0.0;
         for ((sample, &window), bin) in frame
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .zip(&self.window)
             .zip(&mut self.fft_buffer)
         {
-            let x = f64::from(i16::from_le_bytes([sample[0], sample[1]])) / 32768.0;
+            let x = f64::from(i16::from_le_bytes(*sample)) / 32768.0;
             energy += x * x;
             *bin = Complex64::new(x * window, 0.0);
         }
