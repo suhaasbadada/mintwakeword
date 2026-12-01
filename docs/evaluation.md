@@ -237,6 +237,28 @@ Repeat the cascade commands above with `--window candidate`, both on the 102-tri
 
 The extra hits and false accepts relative to the cascade were all Mycroft. A stronger candidate search does not recover every viable phrase, but unconditional rescue increases false accepts on both sets. Do not ship this rule on this evidence.
 
+## Public LibriSpeech background smoke test
+
+The [LibriSpeech](https://www.openslr.org/12/) read-speech sample below provides real human audio without asking users to record or enroll. This pinned sample contains 73 utterances from **one speaker across three chapters**. The importer checks transcripts for all four target phrases, including across utterance joins, and concatenates utterances in ID order within each chapter without added gaps. This only screens the supplied text; it is not a manual audio audit. Each resulting chapter gets a fresh detector stream. Audio and transcripts are not committed.
+
+```sh
+# Use a scratch directory outside the repository; the output subdirectory must not exist.
+scratch=$(mktemp -d)
+curl -fL 'https://huggingface.co/datasets/hf-internal-testing/librispeech_asr_dummy/resolve/5be91486e11a2d616f4ec5db8d3fd248585ac07a/clean/validation-00000-of-00001.parquet' \
+  -o "$scratch/clean.parquet"
+uv run --locked --with pyarrow==21.0.0 python -m experiments.librispeech_smoke \
+  "$scratch/clean.parquet" "$scratch/wavs"
+for phrase in Neo Mycroft Copernicus Nova; do
+  for beam in 4 12; do
+    uv run --locked --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+      python -m experiments.frozen_replay /path/to/model --phrase "Hey $phrase" \
+      --manifest "$scratch/wavs/manifest.json" --split test --beam "$beam"
+  done
+done
+```
+
+At threshold 0.25, boost 1.0, and both beam widths, all four targets produced **zero observed wakes** on the same **481.035 seconds**. The one-sided 95% upper bound is **22.42 wakes/hour per configuration**. The eight runs reuse the same audio, so do not pool their exposure. This is only a check on clean read speech; it measures neither target recall nor false wakes in realistic continuous background. No detector setting was changed.
+
 ## Next accuracy gate
 
 1. Start with `Hey Neo`, `Hey Mycroft`, `Hey Copernicus`, and `Hey Nova` as a control. Use consented recordings and the near-miss prompts in the pilot table above. Include multiple English accent groups, different devices and distances, and the phrase immediately followed by a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
