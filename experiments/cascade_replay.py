@@ -23,13 +23,15 @@ class Trial:
     phoneme: float | None
 
 
-def compare(trials, *, calibration=None):
+def compare(trials, *, calibration=None, independent_phones=False):
     if not trials:
         raise ValueError('no trials')
     if calibration is not None and {r.speaker for r in trials} & {r.speaker for r in calibration}:
         raise ValueError('calibration and evaluation speakers must be disjoint')
-    result = defaultdict(lambda: {m: dict(hits=0, false_accepts=0)
-                                  for m in ('narrow', 'wide', 'cascade')})
+    methods = ('narrow', 'wide', 'cascade')
+    if independent_phones:
+        methods += ('phones_only', 'independent_rescue')
+    result = defaultdict(lambda: {m: dict(hits=0, false_accepts=0) for m in methods})
     thresholds = {}
     for row in trials:
         key = row.phrase, row.speaker
@@ -40,11 +42,17 @@ def compare(trials, *, calibration=None):
             if not negatives or any(math.isnan(s) for s in negatives):
                 raise ValueError(f'{key}: missing or invalid calibration negative scores')
             thresholds[key] = max(negatives)
-        if row.wide and not row.narrow and (row.phoneme is None or math.isnan(row.phoneme)):
-            raise ValueError(f'{key}: missing or invalid verifier score for extra candidate')
-        accepted = row.narrow or (row.wide and row.phoneme > thresholds[key])
+        if (independent_phones or (row.wide and not row.narrow)) and (
+            row.phoneme is None or math.isnan(row.phoneme)
+        ):
+            raise ValueError(f'{key}: missing or invalid phoneme score')
+        phone_hit = row.phoneme is not None and row.phoneme > thresholds[key]
+        accepted = row.narrow or (row.wide and phone_hit)
         count = 'hits' if row.positive else 'false_accepts'
-        for method, hit in (('narrow', row.narrow), ('wide', row.wide), ('cascade', accepted)):
+        decisions = (row.narrow, row.wide, accepted)
+        if independent_phones:
+            decisions += (phone_hit, row.narrow or phone_hit)
+        for method, hit in zip(methods, decisions, strict=True):
             result[row.phrase][method][count] += int(hit)
     return dict(result)
 
@@ -61,7 +69,7 @@ def candidate_window(samples, event):
     return samples[left:right] if right - left >= RATE // 5 else samples[:end]
 
 
-def collect(model, manifest, detector, *, window='clip'):
+def collect(model, manifest, detector, *, window='clip', score_all=False):
     data = json.loads(manifest.read_text())
     trials = []
     for phrase, spec in data['phrases'].items():
@@ -80,7 +88,7 @@ def collect(model, manifest, detector, *, window='clip'):
                 broad = bool(candidates)
                 # Calibration uses all negative clips. At test time only extra
                 # wide-beam candidates would need the second encoder.
-                if not row['positive'] or (broad and not short):
+                if score_all or not row['positive'] or (broad and not short):
                     samples = audio(path)
                     if window == 'candidate' and broad:
                         samples = candidate_window(samples, candidates[0])
@@ -98,11 +106,16 @@ def main():
     parser.add_argument('manifest', type=Path)
     parser.add_argument('--calibration', type=Path, help='separate manifest with disjoint speaker IDs')
     parser.add_argument('--window', choices=('clip', 'candidate'), default='clip')
+    parser.add_argument('--independent-phones', action='store_true',
+                        help='compare a whole-clip phoneme pass that can accept without a search hit')
     args = parser.parse_args()
+    if args.independent_phones and args.window != 'clip':
+        parser.error('independent phoneme replay requires whole-clip scoring')
     detector = Detector()
     calibration = collect(args.model, args.calibration, detector, window=args.window) if args.calibration else None
-    trials = collect(args.model, args.manifest, detector, window=args.window)
-    print(json.dumps(compare(trials, calibration=calibration), indent=2, sort_keys=True))
+    trials = collect(args.model, args.manifest, detector, window=args.window, score_all=args.independent_phones)
+    print(json.dumps(compare(trials, calibration=calibration, independent_phones=args.independent_phones),
+                     indent=2, sort_keys=True))
 
 
 if __name__ == '__main__':

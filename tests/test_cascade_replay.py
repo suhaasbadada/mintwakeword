@@ -6,6 +6,14 @@ from experiments.cascade_replay import Trial, candidate_window, compare
 
 
 class CascadeReplayTest(unittest.TestCase):
+    def test_independent_phones_can_recover_a_search_miss(self):
+        trials = [Trial('Neo', 'A', True, False, False, 2.),
+                  Trial('Neo', 'A', False, False, False, 1.)]
+        result = compare(trials, calibration=[Trial('Nova', 'B', False, False, False, 1.)],
+                         independent_phones=True)['Neo']
+        self.assertEqual(result['cascade']['hits'], 0)
+        self.assertEqual(result['independent_rescue'], {'hits': 1, 'false_accepts': 0})
+
     def test_candidate_window_excludes_future_samples(self):
         samples = np.arange(32000)
         event = dict(emitted_s=1.25, token_times_s=[.5, 1.125])

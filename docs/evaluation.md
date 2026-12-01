@@ -226,6 +226,17 @@ In a second check, generate isolated utterances with `synthetic_pilot --isolated
 
 Repeat the cascade commands above with `--window candidate`, both on the 102-trial development corpus and on the separate three-voice corpus with `--calibration`. Against whole-clip verification, the candidate window went from **18/24 to 17/24 hits**, both with **2/78 false accepts**; the additional miss was Copernicus. On separate voices both verification policies yielded **7/12 hits and 2/39 false accepts**. Cropping did not improve this detector on either synthetic replay, but timestamped verification removes the whole-clip verifier's access to future speech on actual candidates. Keep it as a research path; neither policy is deployed or validated on continuous human audio.
 
+### Phoneme scoring without a search candidate
+
+`cascade_replay --independent-phones` compares the whole-clip cascade against phoneme scoring alone and an independent rescue rule (default search **or** a phoneme score above the same calibration cutoff). It uses the same manifests and commands as the cascade; add `--independent-phones` instead of `--window candidate`. Unlike the cascade, independent rescue requires scoring clips even when neither search fires. It is not an always-on implementation.
+
+| Synthetic corpus | Whole-clip cascade | Independent phonemes | Default search or independent phonemes |
+| --- | --- | --- | --- |
+| Development | 18/24 hits, 2/78 false accepts | 17/24, 3/78 | 22/24, 5/78 |
+| Separate voices | 7/12 hits, 2/39 false accepts | 7/12, 3/39 | 9/12, 4/39 |
+
+The extra hits and false accepts relative to the cascade were all Mycroft. A stronger candidate search does not recover every viable phrase, but unconditional rescue increases false accepts on both sets. Do not ship this rule on this evidence.
+
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.

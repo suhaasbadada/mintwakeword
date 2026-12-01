@@ -18,6 +18,7 @@ This is the index of measured work, including negative results. [Evaluation](eva
 | Wider keyword search | At threshold 0.25 and boost 1.0, increasing active paths from 4 to 12 yielded 13/24 → 19/24 hits and 2/78 → 3/78 false accepts. With 12 paths and boost 1.5 or 2.0: 18/24 and 14/24 hits, 4/78 and 3/78 false accepts, respectively. | Wider search finds viable paths but adds false accepts; boosting did not help overall. |
 | Verify only extra search hits | Preserve default decisions and verify additional wider-search candidates with the phoneme decoder. Development: 13/24 → 18/24 hits at 2/78 false accepts. Separate synthetic voices: 6/12 → 7/12 hits and 1/39 → 2/39 false accepts. | Promising development result did not transfer at the same false-accept count. Not shipped. |
 | Candidate-time verification | Rescore the first wide-search candidate using timestamped context capped at emission. Compared with whole-clip verification: 18/24 → 17/24 hits at 2/78 false accepts on development; 7/12 hits and 2/39 false accepts unchanged on separate voices. | No accuracy improvement. Retain a verifier mode that cannot see future speech. |
+| Independent phoneme rescue | Allow phoneme evidence to trigger without a search hit. Compared with the whole-clip cascade: 18/24 → 22/24 hits, 2/78 → 5/78 false accepts on development; 7/12 → 9/12 hits, 2/39 → 4/39 false accepts on separate voices. | Recovers some Mycroft clips both searches miss, but increases false accepts. Not shipped. |
 
 ### Local preview engineering checks
 
