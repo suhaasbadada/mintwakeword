@@ -383,31 +383,34 @@ class CoreTests(unittest.TestCase):
                     for path, data in originals.items():
                         self.assertEqual(path.read_bytes(), data)
 
-    def test_generate_keeps_existing_output_inodes_and_modes(self):
+    def test_generate_writes_fresh_pairs_and_preserves_existing_outputs(self):
         wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
         expected_package = checksummed(WIRE_HEADER + WIRE_META + bytes(240))
         pcm = np.zeros(3200, dtype=np.int16)
-        for paired in (False, True):
-            with self.subTest(paired=paired), tempfile.TemporaryDirectory(dir=".") as temp:
+        for paired, existing in ((False, True), (True, True), (True, False)):
+            with (self.subTest(paired=paired, existing=existing),
+                  tempfile.TemporaryDirectory(dir=".") as temp):
                 root = Path(temp)
                 output, reference = root / "package.wake", root / "reference.wav"
                 args = ["generate", "test", "--phones", "t eh s t", "-o", str(output)]
                 destinations = (output, reference) if paired else (output,)
                 if paired:
                     args += ["--reference-wav", str(reference)]
-                for path in destinations:
+                for path in destinations if existing else ():
                     path.write_bytes(b"stale" * RATE)
                     path.chmod(0o640)
                     path.with_suffix(".link" + path.suffix).hardlink_to(path)
                 with (patch("mintwakeword.cli.compile_phrase", return_value=(wake, pcm)),
                       redirect_stdout(io.StringIO())):
                     self.assertEqual(main(args), 0)
-                for path in destinations:
+                for path in destinations if existing else ():
                     self.assertTrue(path.samefile(path.with_suffix(".link" + path.suffix)))
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
                 self.assertEqual(output.read_bytes(), expected_package)
                 if paired:
                     with wave.open(str(reference), "rb") as wav:
+                        self.assertEqual((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()),
+                                         (1, 2, 16000))
                         self.assertEqual(wav.readframes(wav.getnframes()), bytes(6400))
                     self.assertEqual(reference.stat().st_size, 44 + 6400)
 
@@ -499,7 +502,7 @@ class CoreTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("flite"), "requires Flite 2.2")
 class EndToEnd(unittest.TestCase):
     def test_generate_replay_and_evaluate(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(dir=".") as temp:
             path = Path(temp)
             one, two, demo = (path / name for name in ("hey_nova.wake", "two.wake", "reference.wav"))
             options = ("generate", "Hey Nova", "--phones", "hh ey n ow v ax")
@@ -512,7 +515,7 @@ class EndToEnd(unittest.TestCase):
             # PCM16 WAV written by the generator is decoded with the standard library.
             with wave.open(str(demo), "rb") as wav:
                 self.assertEqual((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()), (1, 2, 16000))
-                phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+                phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
             self.assertEqual(demo.stat().st_size, 44 + phrase.nbytes)
             pcm = np.concatenate((np.zeros(RATE, dtype=np.int16), phrase // 2,
                                   np.zeros(2*RATE, dtype=np.int16), phrase,
