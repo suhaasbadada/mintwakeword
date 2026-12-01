@@ -128,9 +128,9 @@ class Detector:
         return events
 
 
-def scan_wav(wake, path, threshold=None):
+def scan_wav(wake, path):
     with open(path, "rb") as wav:
-        return scan_wav_stream(wake, wav, threshold)
+        return scan_wav_stream(wake, wav)
 
 
 def scan_wav_stream(wake, wav, threshold=None):

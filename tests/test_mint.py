@@ -231,6 +231,9 @@ class CoreTests(unittest.TestCase):
                     package = root / f"{threshold}.wake"
                     header = WIRE_HEADER[:16] + struct.pack("<d", threshold)
                     package.write_bytes(checksummed(header + WIRE_META + template))
+                    _, best, events = scan_wav(Wake.load(package), recording)
+                    self.assertEqual(best, 4.0)
+                    self.assertEqual([event.distance for event in events], [4.0] * wakes)
                     python = json.loads(cli("detect", package, recording).stdout)
                     self.assertEqual(python["threshold"], threshold)
                     self.assertEqual(python["best_distance"], 4.0)
@@ -258,6 +261,8 @@ class CoreTests(unittest.TestCase):
                     self.assertEqual(metrics["missed_positive_clips"], 1 - wakes)
                     self.assertEqual(metrics["false_accept_fraction"], wakes)
                     self.assertEqual(metrics["false_wakes"], wakes)
+            with self.assertRaises(TypeError):
+                scan_wav(Wake.load(root / "3.0.wake"), recording, threshold=5.0)
             override = json.loads(cli("evaluate", root / "3.0.wake", "--positive", recording,
                                       "--negative", negative, "--threshold", "5").stdout)
             self.assertEqual((override["threshold"], override["missed_positive_clips"],
@@ -344,13 +349,21 @@ class CoreTests(unittest.TestCase):
             audio.RawInputStream.assert_not_called()
 
     def test_cli_reports_symlink_loops_as_file_errors(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp)
-            package, output, loop = (root / name for name in ("test.wake", "out.wake", "loop"))
+            package, recording, output, loop = (
+                root / name for name in ("test.wake", "test.wav", "out.wake", "cycle"))
             package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            recording.write_bytes(wav_bytes(9000, fmt))
             loop.symlink_to(loop.name)
-            for args in (("evaluate", package, "--positive", loop, "--negative", loop),
+            for args in (("evaluate", loop, "--positive", recording, "--negative", loop),
+                         ("evaluate", package, "--positive", loop, "--negative", recording),
+                         ("evaluate", package, "--positive", recording, "--negative", loop),
+                         ("listen", loop),
+                         ("detect", loop, recording),
                          ("detect", package, loop),
+                         ("generate", "test", "--phones", "t eh s t", "-o", loop),
                          ("generate", "test", "--phones", "t eh s t", "-o", output,
                           "--reference-wav", loop),
                          ("generate", "test", "--phones", "t eh s t", "-o", loop,
@@ -358,7 +371,7 @@ class CoreTests(unittest.TestCase):
                 with self.subTest(args=args):
                     result = cli(*args, check=False)
                     self.assertEqual(result.returncode, 2)
-                    self.assertIn("loop", result.stderr.lower())
+                    self.assertIn(os.strerror(errno.ELOOP), result.stderr)
                     self.assertTrue(result.stderr.startswith("mintwakeword:"))
                     self.assertFalse(result.stdout)
                     self.assertFalse(output.exists())
