@@ -12,7 +12,7 @@ All integers and floating-point values are little-endian. There is one template 
 | 10 | 2 | Template frame count `M`, inclusive bounds 20–300 |
 | 12 | 4 | Sample rate `16000` |
 | 16 | 8 | Finite IEEE-754 binary64 maximum accepted distance, 0–1008.0625 |
-| 24 | 1–1024 | UTF-8 JSON object: nonempty `phrase`, `locale` (`en-US`), `phones` and `generator` strings |
+| 24 | 1–1024 | UTF-8 JSON object with valid Unicode strings: nonblank `phrase`, `locale` (`en-US`), and string `phones` and `generator` |
 | end minus 32 minus `M*12` | `M*12` | Row-major signed 8-bit feature values, range −127…127 |
 | end minus 32 | 32 | Raw SHA-256 digest of all preceding bytes; integrity check, not authentication |
 

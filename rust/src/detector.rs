@@ -10,7 +10,7 @@ const SCAN_HOPS: usize = 2;
 const COOLDOWN: u64 = 150;
 const BLOCK_BYTES: usize = 2 * (FRAME + (BLOCK - 1) * HOP);
 const BLOCK_ADVANCE: usize = 2 * BLOCK * HOP;
-const INF: i32 = 1 << 29;
+const INF: i32 = 1 << 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
@@ -229,7 +229,7 @@ mod tests {
         );
         assert_eq!(
             dtw.score(&[[-127; DIMS]; 300], &[[127; DIMS]; 435]),
-            f64::from(INF) / ((300 + 435) * DIMS * 64) as f64
+            1008.0625
         );
     }
 

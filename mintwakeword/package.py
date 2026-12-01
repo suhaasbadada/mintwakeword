@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import struct
 from dataclasses import dataclass
 
@@ -25,6 +26,28 @@ def check_threshold(value):
     return value
 
 
+def _json_integer(token):
+    if not math.isfinite(float(token)):
+        raise ValueError("invalid .wake metadata number")
+    return int(token)
+
+
+def _metadata_object(pairs):
+    json.dumps(pairs, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return dict(pairs)
+
+
+def _decode_metadata(data):
+    meta = json.loads(data.decode("utf-8"), object_pairs_hook=_metadata_object,
+                      parse_int=_json_integer)
+    if (not isinstance(meta, dict) or not isinstance(meta.get("phrase"), str)
+            or not meta["phrase"].strip() or meta.get("locale") != "en-US"
+            or not isinstance(meta.get("phones"), str)
+            or not isinstance(meta.get("generator"), str)):
+        raise ValueError("invalid .wake metadata")
+    return meta
+
+
 @dataclass(frozen=True)
 class Wake:
     metadata: dict
@@ -39,6 +62,7 @@ class Wake:
                 or not MIN_FRAMES <= count <= MAX_FRAMES or len(meta) > MAX_METADATA
                 or np.any(self.template == -128)):
             raise ValueError("invalid template dimensions or metadata size")
+        _decode_metadata(meta)
         data = HEADER.pack(MAGIC, VERSION, DIMS, FRAME, HOP, count, RATE,
                            check_threshold(self.threshold)) + meta + self.template.tobytes()
         return data + hashlib.sha256(data).digest()
@@ -58,12 +82,7 @@ class Wake:
             raise ValueError("invalid .wake dimensions")
         if hashlib.sha256(data[:end]).digest() != data[end:]:
             raise ValueError(".wake checksum mismatch")
-        meta = json.loads(data[HEADER.size:meta_end].decode("utf-8"))
-        if (not isinstance(meta, dict) or not isinstance(meta.get("phrase"), str)
-                or not meta["phrase"].strip() or meta.get("locale") != "en-US"
-                or not isinstance(meta.get("phones"), str)
-                or not isinstance(meta.get("generator"), str)):
-            raise ValueError("invalid .wake metadata")
+        meta = _decode_metadata(data[HEADER.size:meta_end])
         template = np.frombuffer(data[meta_end:end], np.int8).reshape(count, dims)
         if np.any(template == -128):
             raise ValueError("invalid .wake quantization")

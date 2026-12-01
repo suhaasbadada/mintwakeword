@@ -1,10 +1,12 @@
 """Shared frontend and lossless WAV I/O."""
 
+import struct
 import wave
 
 import numpy as np
 
 RATE = 16000
+WAV_FORMAT_ERROR = f"expected mono 16-bit PCM WAV at {RATE} Hz"
 FRAME = 400
 HOP = 160
 DIMS = 12
@@ -44,10 +46,42 @@ def quantize(frames):
     return np.clip(np.rint(centered * 8), -127, 127).astype(np.int8)
 
 
-def check_wav(wav, rates=(RATE,)):
-    if (wav.getnchannels() != 1 or wav.getsampwidth() != 2
-            or wav.getframerate() not in rates or wav.getcomptype() != "NONE"):
-        raise ValueError(f"expected mono 16-bit PCM WAV at {' or '.join(map(str, rates))} Hz")
+def wav_samples(source):
+    header = source.read(12)
+    if header[:4] != b"RIFF" or header[8:] != b"WAVE":
+        raise ValueError("expected RIFF/WAVE header")
+    riff_end = 8 + int.from_bytes(header[4:8], "little")
+    valid_format = False
+    while source.tell() + 8 <= riff_end:
+        chunk = source.read(8)
+        if len(chunk) != 8:
+            raise ValueError("truncated WAV chunk header")
+        tag, size = chunk[:4], int.from_bytes(chunk[4:], "little")
+        end = source.tell() + size
+        if tag == b"fmt ":
+            if size < 16 or end > riff_end or len(fmt := source.read(16)) != 16:
+                raise ValueError("truncated WAV format chunk")
+            codec, channels, rate, _, align, bits = struct.unpack("<HHIIHH", fmt)
+            if (codec, channels, rate, align, bits) != (1, 1, RATE, 2, 16):
+                raise ValueError(WAV_FORMAT_ERROR)
+            valid_format = True
+        elif tag == b"data":
+            if not valid_format:
+                raise ValueError(WAV_FORMAT_ERROR)
+            if size % 2:
+                raise ValueError("WAV data must contain whole 16-bit samples")
+            if end > riff_end:
+                raise ValueError("truncated WAV data")
+            return size // 2
+        source.seek(end + size % 2)
+    raise ValueError("fmt chunk and/or data chunk missing")
+
+
+def read_pcm(source, samples):
+    pcm = source.read(samples * 2)
+    if len(pcm) != samples * 2:
+        raise ValueError("truncated WAV data")
+    return pcm
 
 
 def write_wav(path, pcm):

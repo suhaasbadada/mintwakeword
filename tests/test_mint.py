@@ -2,22 +2,39 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 from mintwakeword.audio import DIMS, RATE, write_wav
-from mintwakeword.detect import Detector, dtw
+from mintwakeword.detect import Detector, dtw, scan_wav
 from mintwakeword.package import Wake
 
 
 def cli(*args, check=True):
-    return subprocess.run([sys.executable, "-W", "error", "-m", "mintwakeword", *map(str, args)],
-                          capture_output=True, text=True, check=check)
+    return subprocess.run(["mintwakeword", *map(str, args)], capture_output=True, text=True,
+                          check=check, env=dict(os.environ, PYTHONWARNINGS="error"))
+
+
+WIRE_META = b'{"generator":"test","locale":"en-US","phones":"t eh s t","phrase":"test"}'
+WIRE_HEADER = bytes.fromhex("4d57414b 01 0c 9001 a000 1400 803e0000 0000000000000440")
+WIRE_PAYLOAD = bytes([0x81, 0x7f, 0, 1] * 60)
+
+
+def checksummed(body):
+    return body + hashlib.sha256(body).digest()
+
+
+def wav_bytes(sample_bytes, fmt, data=None):
+    data = bytes(sample_bytes) if data is None else data
+    body = (b"WAVEJUNK\x01\0\0\0x\0fmt " + struct.pack("<I", len(fmt)) + fmt
+            + b"data" + struct.pack("<I", sample_bytes))
+    return b"RIFF" + struct.pack("<I", len(body) + sample_bytes + sample_bytes % 2) + body + data
 
 
 class CoreTests(unittest.TestCase):
@@ -30,27 +47,119 @@ class CoreTests(unittest.TestCase):
         batch.fill(-120)
         np.testing.assert_array_equal(dtw(reference, batch), [625, 625, 625])
 
-    def test_corrupted_or_incompatible_package(self):
+    def test_maximum_dtw_distance(self):
+        reference = np.full((300, 12), -127, dtype=np.int8)
+        batch = np.full((2, 435, 12), 127, dtype=np.int8)
+        np.testing.assert_array_equal(dtw(reference, batch), [1008.0625, 1008.0625])
+
+    def test_v1_wire_format_and_incompatible_header(self):
+        rows = np.array([[-127, 127, 0, 1] * 3] * 20, dtype=np.int8)
         wake = Wake({"phrase": "test", "phones": "t eh s t", "locale": "en-US", "generator": "test"},
-                    np.zeros((30, DIMS), dtype=np.int8), 2)
-        raw = wake.encode()
+                    rows, 2.5)
+        body = WIRE_HEADER + WIRE_META + WIRE_PAYLOAD
+        raw = checksummed(body)
+        self.assertEqual(wake.encode(), raw)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "test.wake"
             path.write_bytes(raw)
-            self.assertEqual(Wake.load(path).encode(), raw)
-            for data, message in ((raw[:-1], "checksum"), (raw[:4] + b"\x02" + raw[5:], "header"),
-                                  (b"wrong", "size")):
+            loaded = Wake.load(path)
+            self.assertEqual(loaded.metadata, wake.metadata)
+            self.assertEqual(loaded.threshold, 2.5)
+            np.testing.assert_array_equal(loaded.template, rows)
+            for offset in (0, 4, 5, 6, 8, 12):
+                incompatible = body[:offset] + bytes([body[offset] ^ 1]) + body[offset + 1:]
+                path.write_bytes(checksummed(incompatible))
+                with self.assertRaisesRegex(ValueError, "header"):
+                    Wake.load(path)
+            for data, message in ((raw[:-1], "checksum"), (b"wrong", "size")):
                 path.write_bytes(data)
                 with self.assertRaisesRegex(ValueError, message):
                     Wake.load(path)
 
+    def test_metadata_validated_on_encode_and_load(self):
+        meta = json.loads(WIRE_META)
+        invalid = [[], dict(meta, phrase="\x1c　"), dict(meta, phrase=42), dict(meta, phrase="\ud800"),
+                   dict(meta, locale="en-GB"), dict(meta, phones=[]), dict(meta, generator=None)]
+        invalid += [{key: value for key, value in meta.items() if key != missing} for missing in meta]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "test.wake"
+            rows = np.zeros((20, 12), dtype=np.int8)
+            for metadata in invalid:
+                with self.subTest(metadata=ascii(metadata)):
+                    with self.assertRaises(ValueError):
+                        Wake(metadata, rows, 2.5).encode()
+                    wire = json.dumps(metadata).encode("ascii")
+                    path.write_bytes(checksummed(WIRE_HEADER + wire + WIRE_PAYLOAD))
+                    with self.assertRaises(ValueError):
+                        Wake.load(path)
+            duplicate = b'{"phrase":"\\ud800",' + WIRE_META[1:]
+            path.write_bytes(checksummed(WIRE_HEADER + duplicate + WIRE_PAYLOAD))
+            with self.assertRaises(ValueError):
+                Wake.load(path)
+
+    def test_classic_wav_framing(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        extensible = (b"\xfe\xff" + fmt[2:] + struct.pack("<HHI", 22, 16, 4)
+                      + bytes.fromhex("01000000 0000 1000 8000 00aa00389b71"))
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "test.wav"
+            classic = wav_bytes(9000, fmt)
+            path.write_bytes(classic)
+            self.assertEqual(scan_wav(wake, path), (0.28125, None, []))
+            missing_partial = classic[:50] + struct.pack("<I", 9001) + classic[54:]
+            for data, message in ((missing_partial, "whole 16-bit samples"),
+                                  (wav_bytes(9001, fmt, bytes(9002)), "whole 16-bit samples"),
+                                  (wav_bytes(9000, fmt, bytes(8999)), "truncated WAV data"),
+                                  (wav_bytes(9000, extensible), "expected mono 16-bit PCM WAV")):
+                path.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, message):
+                    scan_wav(wake, path)
+
+    def test_clip_evaluation_reports_no_hourly_inference(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package, positive, negative = (root / p for p in ("test.wake", "pos.wav", "neg.wav"))
+            package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            positive.write_bytes(wav_bytes(9000, fmt))
+            negative.write_bytes(wav_bytes(3200, fmt))
+            report = json.loads(cli("evaluate", package, "--positive", positive,
+                                    "--negative", negative).stdout)
+            self.assertEqual(report, {"positive_clips": 1, "missed_positive_clips": 1,
+                                      "false_reject_fraction": 1.0, "negative_clips": 1,
+                                      "false_accept_fraction": 0.0, "false_wakes": 0,
+                                      "negative_hours": 0.1 / 3600, "threshold": 2.5})
+
     def test_pronunciation_validation(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "bad.wake"
-            result = cli("generate", "Hey Nova", "--phones", "HH EY1 N OW1 V AH0", "-o", path, check=False)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("phones", result.stderr)
-            self.assertFalse(path.exists())
+            for phones in ("HH EY1 N OW1 V AH0", "HH EY N OW V AX"):
+                result = cli("generate", "Hey Nova", "--phones", phones, "-o", path, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("phones", result.stderr)
+                self.assertFalse(path.exists())
+
+    def test_missing_pinned_voice_stops_before_synthesis(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            flite, output, marker = (root / p for p in ("flite", "bad.wake", "synthesized"))
+            flite.write_text('#!/bin/sh\ncase "$1" in\n'
+                             '--version) echo "version: flite-2.2" ;;\n'
+                             '-lv) echo "Voices available: $FLITE_VOICES" ;;\n'
+                             '*) : > "$FLITE_SYNTHESIS_MARKER" ;;\nesac\n')
+            flite.chmod(0o755)
+            for choices, voice, options in (("kal16 awb_time", "awb", ("--voice", "awb")),
+                                             ("awb kal160", "kal16", ())):
+                with patch.dict(os.environ, {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                                             "FLITE_VOICES": choices,
+                                             "FLITE_SYNTHESIS_MARKER": str(marker)}):
+                    result = cli("generate", "Hey Nova", "--phones", "hh ey n ow v ax",
+                                 "-o", output, *options, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(f"Flite voice '{voice}' is not available", result.stderr)
+                self.assertFalse(output.exists())
+                self.assertFalse(marker.exists())
 
 
 @unittest.skipUnless(shutil.which("flite"), "requires Flite 2.2")

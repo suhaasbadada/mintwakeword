@@ -1,17 +1,16 @@
 """Bounded-window streaming detector: lower distances are better."""
 
-import wave
 from dataclasses import dataclass
 
 import numpy as np
 
-from .audio import DIMS, FRAME, HOP, RATE, check_wav, features, quantize
+from .audio import DIMS, FRAME, HOP, RATE, features, quantize, read_pcm, wav_samples
 from .package import Wake, check_threshold
 
 BLOCK = 16  # Feature hops; independent of the caller's PCM chunk sizes.
 SCAN_HOPS = 2
 COOLDOWN = 150
-INF = 1 << 29
+INF = 1 << 30
 
 
 def dtw(template, windows):
@@ -127,16 +126,12 @@ class Detector:
 def scan_wav(wake, path, threshold=None):
     detector = Detector(wake, threshold)
     events = []
-    with wave.open(str(path), "rb") as wav:
-        check_wav(wav)
-        remaining = wav.getnframes()
+    with open(path, "rb") as wav:
+        remaining = wav_samples(wav)
         seconds = remaining / RATE
         while remaining:
             n = min(remaining, 4096)
-            pcm = wav.readframes(n)
-            if len(pcm) != n * 2:
-                raise ValueError("truncated WAV data")
-            events.extend(detector.feed(pcm))
+            events.extend(detector.feed(read_pcm(wav, n)))
             remaining -= n
     events.extend(detector.finish())
     return seconds, detector.best_distance, events

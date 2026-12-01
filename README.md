@@ -18,16 +18,16 @@ uv run mintwakeword detect hey_nova.wake reference.wav
 cargo run --locked --release --manifest-path rust/Cargo.toml -- hey_nova.wake reference.wav
 ```
 
-The example produced a **770-byte** package on the tested setup. Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names (uppercase also accepted), not raw IPA or stress-marked ARPAbet. Alternative pinned voices are `awb`, `rms`, and `slt` when included in your Flite build.
+The example produced a **770-byte** package on the tested setup. Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. Use `--voice awb` to reproduce the tuned evaluation if your Flite build includes that voice.
 
-To try your own recording, convert it to mono, 16 kHz PCM16, then pass it to `detect`:
+To try your own recording, convert it to classic mono, 16 kHz PCM16 WAV, then pass it to `detect`:
 
 ```sh
 ffmpeg -i recorded.m4a -ac 1 -ar 16000 -c:a pcm_s16le recorded.wav
 uv run mintwakeword detect hey_nova.wake recorded.wav
 ```
 
-For live audio, use a microphone with 16 kHz input and grant microphone permission. PortAudio must be available (`libportaudio2` on Debian/Ubuntu).
+For live audio, use a system-default microphone with 16 kHz input and grant microphone permission. PortAudio must be available (`libportaudio2` on Debian/Ubuntu).
 
 ```sh
 uv sync --locked --extra mic

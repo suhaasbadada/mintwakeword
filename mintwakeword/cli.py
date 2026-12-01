@@ -3,9 +3,7 @@
 import argparse
 import hashlib
 import json
-import math
 import sys
-import wave
 from dataclasses import asdict
 from pathlib import Path
 from subprocess import SubprocessError
@@ -22,14 +20,14 @@ def _replay(wake, path, threshold):
             "events": [asdict(event) for event in events]}
 
 
-def _listen(wake, threshold, device):
+def _listen(wake, threshold):
     try:
         import sounddevice
     except (ImportError, OSError) as error:
         raise ValueError("microphone mode needs the mic extra and PortAudio") from error
     detector = Detector(wake, threshold)
     try:
-        with sounddevice.RawInputStream(device=device, samplerate=RATE, channels=1,
+        with sounddevice.RawInputStream(samplerate=RATE, channels=1,
                                         dtype="int16") as stream:
             print(f"Listening for {wake.metadata['phrase']} (Ctrl-C to stop)", file=sys.stderr)
             while True:
@@ -59,8 +57,7 @@ def _evaluate(args, wake):
         raise ValueError("each evaluation WAV must have a distinct path")
     positives = [_replay(wake, path, args.threshold) for path in args.positive]
     negatives = [_replay(wake, path, args.threshold) for path in args.negative]
-    hours = sum(r["duration_s"] for r in negatives) / 3600
-    if hours <= 0 or any(r["duration_s"] <= 0 for r in positives + negatives):
+    if any(r["duration_s"] <= 0 for r in positives + negatives):
         raise ValueError("evaluation clips must not be empty")
     misses = sum(not r["events"] for r in positives)
     false_clips = sum(bool(r["events"]) for r in negatives)
@@ -68,8 +65,7 @@ def _evaluate(args, wake):
     return {"positive_clips": len(positives), "missed_positive_clips": misses,
             "false_reject_fraction": misses / len(positives), "negative_clips": len(negatives),
             "false_accept_fraction": false_clips / len(negatives), "false_wakes": wakes,
-            "negative_hours": hours, "false_wakes_per_hour": wakes / hours,
-            "false_wakes_per_hour_upper_95_if_zero": -math.log(0.05) / hours if not wakes else None}
+            "negative_hours": sum(r["duration_s"] for r in negatives) / 3600}
 
 
 def main(argv=None):
@@ -88,7 +84,6 @@ def main(argv=None):
     detect.add_argument("--threshold", type=float)
     listen = commands.add_parser("listen", help="listen live on a 16 kHz-capable microphone")
     listen.add_argument("package", type=Path)
-    listen.add_argument("--device", help="PortAudio device name substring")
     listen.add_argument("--threshold", type=float)
     evaluate = commands.add_parser("evaluate", help="score labeled positive and negative WAVs")
     evaluate.add_argument("package", type=Path)
@@ -109,12 +104,12 @@ def main(argv=None):
         else:
             wake = Wake.load(args.package)
             if args.command == "listen":
-                return _listen(wake, args.threshold, args.device)
+                return _listen(wake, args.threshold)
             report = (_replay(wake, args.wav, args.threshold) if args.command == "detect"
                       else _evaluate(args, wake))
             report["threshold"] = wake.threshold if args.threshold is None else args.threshold
         print(json.dumps(report, indent=2, allow_nan=False))
         return 0
-    except (OSError, ValueError, EOFError, wave.Error, SubprocessError) as error:
+    except (OSError, ValueError, SubprocessError) as error:
         print(f"mintwakeword: {error}", file=sys.stderr)
         return 2
