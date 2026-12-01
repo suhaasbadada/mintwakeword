@@ -6,3 +6,4 @@ dist/
 *.wake
 *.wav
 target/
+/public/

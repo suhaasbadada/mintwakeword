@@ -18,13 +18,18 @@ VOICES = (VOICE, "awb")
 DEFAULT_THRESHOLD = 2.0  # Experimental; not calibrated on human recordings.
 
 
-def compile_phrase(phrase, phones, threshold=DEFAULT_THRESHOLD, voice=VOICE):
+def _pronunciation(phrase, phones):
     phrase = unicodedata.normalize("NFC", phrase.strip())
     if not phrase or len(phrase.encode()) > 200 or any(not c.isprintable() for c in phrase):
         raise ValueError("phrase must be printable, nonempty and at most 200 UTF-8 bytes")
     tokens = phones.split()
     if not 2 <= len(tokens) <= 40 or not set(tokens) <= PHONES:
         raise ValueError("expected 2–40 Flite US English phones (e.g. hh ey n ow v ax); no stress digits or IPA")
+    return phrase, tokens
+
+
+def compile_phrase(phrase, phones, threshold=DEFAULT_THRESHOLD, voice=VOICE):
+    phrase, tokens = _pronunciation(phrase, phones)
     threshold = check_threshold(threshold)
     if voice not in VOICES:
         raise ValueError("unsupported Flite voice")
@@ -47,6 +52,10 @@ def compile_phrase(phrase, phones, threshold=DEFAULT_THRESHOLD, voice=VOICE):
             raise ValueError("Flite did not render the requested phones")
         with filename.open("rb") as reference:
             pcm = np.frombuffer(read_pcm(reference, wav_samples(reference)), dtype="<i2")
+    return _compile_pcm(phrase, sequence, threshold, voice, pcm)
+
+
+def _compile_pcm(phrase, sequence, threshold, voice, pcm):
     # Trim only edge silence and keep frame phase on the normal hop grid.
     peak = np.max(np.abs(pcm.astype(np.int32)), initial=0)
     active = np.flatnonzero(np.abs(pcm.astype(np.int32)) > max(32, peak // 500))
