@@ -11,7 +11,7 @@ fn run() -> io::Result<()> {
             "usage: mintwakeword PACKAGE.wake RECORDING.wav",
         ));
     };
-    let scan = scan_wav(&Wake::load(package)?, recording, None)?;
+    let scan = scan_wav(&Wake::load(package)?, recording)?;
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &scan)?;
     writeln!(stdout)

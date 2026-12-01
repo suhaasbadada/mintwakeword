@@ -3,7 +3,7 @@ use std::io;
 use serde::Serialize;
 
 use crate::audio::{quantize, Features, Frontend, Quantized, DIMS, FRAME, HOP, RATE};
-use crate::package::{check_threshold, Wake};
+use crate::package::Wake;
 
 const BLOCK: usize = 16;
 const SCAN_HOPS: usize = 2;
@@ -62,7 +62,6 @@ impl Dtw {
 /// or event emission timestamps. Call [`finish`](Self::finish) at end of input.
 pub struct Detector<'a> {
     wake: &'a Wake,
-    threshold: f64,
     lengths: [usize; 6],
     frontend: Frontend,
     dtw: Dtw,
@@ -78,14 +77,12 @@ pub struct Detector<'a> {
 }
 
 impl<'a> Detector<'a> {
-    pub fn new(wake: &'a Wake, threshold: Option<f64>) -> io::Result<Self> {
-        let threshold = check_threshold(threshold.unwrap_or(wake.threshold))?;
+    pub fn new(wake: &'a Wake) -> Self {
         let m = wake.template.len();
         let lengths = [70, 85, 100, 115, 130, 145].map(|r| (m * r + 50) / 100);
         let max_len = *lengths.last().unwrap();
-        Ok(Self {
+        Self {
             wake,
-            threshold,
             lengths,
             frontend: Frontend::new(),
             dtw: Dtw::default(),
@@ -98,7 +95,7 @@ impl<'a> Detector<'a> {
             next_trigger: 0,
             closed: false,
             best_distance: None,
-        })
+        }
     }
 
     pub fn best_distance(&self) -> Option<f64> {
@@ -188,7 +185,7 @@ impl<'a> Detector<'a> {
             }
             if best.is_finite() {
                 self.best_distance = Some(best.min(self.best_distance.unwrap_or(f64::INFINITY)));
-                if best <= self.threshold && global_end >= self.next_trigger {
+                if best <= self.wake.threshold && global_end >= self.next_trigger {
                     events.push(Event {
                         start_s: ((global_end + 1 - length as u64) * HOP as u64) as f64
                             / f64::from(RATE),
@@ -234,7 +231,7 @@ mod tests {
         let wake = Wake::from_bytes(&test_package(20, 0.0, TEST_META)).unwrap();
         let pcm = [0x00, 0x10].repeat(FRAME + 170 * HOP + 17);
         let run = |chunk: usize| {
-            let mut detector = Detector::new(&wake, None).unwrap();
+            let mut detector = Detector::new(&wake);
             let mut events: Vec<_> = pcm
                 .chunks(chunk)
                 .flat_map(|p| detector.feed(p).unwrap())
@@ -268,8 +265,7 @@ mod tests {
     #[test]
     fn final_partial_block_silence_and_invalid_chunks() {
         let wake = Wake::from_bytes(&test_package(20, 0.0, TEST_META)).unwrap();
-        assert!(Detector::new(&wake, Some(-1.0)).is_err());
-        let mut detector = Detector::new(&wake, None).unwrap();
+        let mut detector = Detector::new(&wake);
         assert!(detector.feed(&[0]).is_err());
         assert!(detector
             .feed(&[0x00, 0x10].repeat(FRAME + 14 * HOP))
@@ -284,7 +280,7 @@ mod tests {
                 distance: 0.0
             }]
         );
-        let mut detector = Detector::new(&wake, None).unwrap();
+        let mut detector = Detector::new(&wake);
         assert!(detector.feed(&[0; 3 * BLOCK_BYTES]).unwrap().is_empty());
         assert!(detector.finish().unwrap().is_empty());
         assert_eq!(detector.best_distance(), None);

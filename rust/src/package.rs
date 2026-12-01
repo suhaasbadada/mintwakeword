@@ -27,7 +27,7 @@ struct Metadata {
     _generator: String,
 }
 
-pub(crate) fn check_threshold(value: f64) -> io::Result<f64> {
+fn check_threshold(value: f64) -> io::Result<f64> {
     if (0.0..=MAX_DISTANCE).contains(&value) {
         Ok(value)
     } else {

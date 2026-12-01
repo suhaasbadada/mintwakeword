@@ -18,19 +18,17 @@ def dtw(template, windows):
     t = template.astype(np.int32)
     w = windows.astype(np.int32)
     m, n = len(t), w.shape[1]
-    # B × M × N squared Euclidean costs without a B × M × N × D temporary.
-    cost = ((t*t).sum(axis=1, dtype=np.int32)[None, :, None]
-            + (w*w).sum(axis=2, dtype=np.int32)[:, None, :] - 2 * (t @ w.transpose(0, 2, 1)))
     old = np.full((len(w), m + 1), INF, np.int32)
     prev = old.copy()
-    prev[:, 1] = 2 * cost[:, 0, 0]
+    old[:, 0] = 0
     diagonal_band = max(3, (n + 5) // 6)
-    for k in range(1, m+n-1):
+    for k in range(m+n-1):
         i = np.arange(max(0, k-n+1), min(m-1, k)+1)
         j = k - i
         valid = np.abs(j * (m-1) - i * (n-1)) <= diagonal_band * (m-1)
         i, j = i[valid], j[valid]
-        local = cost[:, i, j]
+        delta = t[i] - w[:, j]
+        local = (delta * delta).sum(axis=2, dtype=np.int32)
         axial = np.minimum(prev[:, i], prev[:, i+1])
         cur = np.full_like(prev, INF)
         cur[:, i+1] = np.minimum(np.minimum(axial + local, old[:, i] + 2 * local), INF)

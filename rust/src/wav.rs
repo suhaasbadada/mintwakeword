@@ -16,18 +16,13 @@ pub struct Scan {
     pub events: Vec<Event>,
 }
 
-/// Scan a mono 16 kHz PCM16 WAV in bounded chunks. An optional threshold
-/// overrides the one stored in the package.
-pub fn scan_wav(wake: &Wake, path: impl AsRef<Path>, threshold: Option<f64>) -> io::Result<Scan> {
-    scan_reader(wake, BufReader::new(File::open(path)?), threshold)
+/// Scan a mono 16 kHz PCM16 WAV in bounded chunks using the package threshold.
+pub fn scan_wav(wake: &Wake, path: impl AsRef<Path>) -> io::Result<Scan> {
+    scan_reader(wake, BufReader::new(File::open(path)?))
 }
 
-fn scan_reader(
-    wake: &Wake,
-    mut source: impl Read + Seek,
-    threshold: Option<f64>,
-) -> io::Result<Scan> {
-    let mut detector = Detector::new(wake, threshold)?;
+fn scan_reader(wake: &Wake, mut source: impl Read + Seek) -> io::Result<Scan> {
+    let mut detector = Detector::new(wake);
     let samples = read_header(&mut source)?;
     let mut remaining = samples;
     let mut buffer = [0; 2 * 4096];
@@ -133,7 +128,7 @@ mod tests {
     fn supports_chunk_padding_and_empty_wav() {
         let wake = Wake::from_bytes(&test_package(20, 0.0, TEST_META)).unwrap();
         for (byte_count, seconds) in [(0, 0.0), (9000, 0.28125)] {
-            let scan = scan_reader(&wake, Cursor::new(wav(byte_count)), None).unwrap();
+            let scan = scan_reader(&wake, Cursor::new(wav(byte_count))).unwrap();
             assert_eq!(scan.duration_s, seconds);
             assert!(scan.events.is_empty());
             assert_eq!(scan.best_distance, None);
@@ -145,11 +140,11 @@ mod tests {
         let wake = Wake::from_bytes(&test_package(20, 0.0, TEST_META)).unwrap();
         let mut truncated = wav(800);
         truncated.pop();
-        let error = scan_reader(&wake, Cursor::new(truncated), None).unwrap_err();
+        let error = scan_reader(&wake, Cursor::new(truncated)).unwrap_err();
         assert_eq!(error.to_string(), "truncated WAV data");
         let mut invalid = wav(800);
         invalid[34..38].copy_from_slice(&8000u32.to_le_bytes());
-        let error = scan_reader(&wake, Cursor::new(invalid), None).unwrap_err();
+        let error = scan_reader(&wake, Cursor::new(invalid)).unwrap_err();
         assert_eq!(error.to_string(), FORMAT_ERROR);
     }
 
@@ -160,7 +155,7 @@ mod tests {
         let mut missing_partial = wav(9000);
         missing_partial[50..54].copy_from_slice(&9001u32.to_le_bytes());
         for bytes in [&odd[..], &missing_partial[..]] {
-            let error = scan_reader(&wake, Cursor::new(bytes), None).unwrap_err();
+            let error = scan_reader(&wake, Cursor::new(bytes)).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "WAV data must contain whole 16-bit samples"

@@ -58,8 +58,22 @@ class CoreTests(unittest.TestCase):
 
     def test_maximum_dtw_distance(self):
         reference = np.full((300, 12), -127, dtype=np.int8)
-        batch = np.full((2, 435, 12), 127, dtype=np.int8)
-        np.testing.assert_array_equal(dtw(reference, batch), [1008.0625, 1008.0625])
+        batch = np.full((8, 435, 12), 127, dtype=np.int8)
+        tracemalloc.start()
+        try:
+            scores = dtw(reference, batch)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 1024 * 1024)
+        np.testing.assert_array_equal(scores, [1008.0625] * 8)
+
+    def test_dtw_alignment_at_and_beyond_band_edge(self):
+        reference = np.zeros((20, DIMS), dtype=np.int8)
+        reference[5] = 8
+        batch = np.zeros((2, 20, DIMS), dtype=np.int8)
+        batch[0, 9] = batch[1, 10] = 8
+        np.testing.assert_array_equal(dtw(reference, batch), [0, 2 / 40])
 
     def test_v1_wire_format_and_incompatible_header(self):
         rows = np.array([[-127, 127, 0, 1] * 3] * 20, dtype=np.int8)
