@@ -18,7 +18,9 @@ uv run mintwakeword detect hey_nova.wake reference.wav
 cargo run --locked --release --manifest-path rust/Cargo.toml -- hey_nova.wake reference.wav
 ```
 
-Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. If you request `--reference-wav`, give it a different file from the package output. Paired generation stages both outputs before updating either destination. Existing files are updated in place using their existing write permissions. An interruption or write failure while updating the destinations can still leave an unmatched pair. See the [evaluation notes](docs/evaluation.md) for the example's size and the tuned pilot setup.
+Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. See the [evaluation notes](docs/evaluation.md) for the example's size and the tuned pilot setup.
+
+If you request `--reference-wav`, give it a different file from the package output. Paired generation prepares both outputs in memory and updates existing files in place using their existing write permissions. It does not create files through dangling symlinks. If opening one destination fails after the other was created, an empty file can remain. An interruption or write failure can still leave an unmatched pair.
 
 To try your own recording, convert it to classic mono, 16 kHz PCM16 WAV (not WAV extensible), then pass it to `detect`:
 

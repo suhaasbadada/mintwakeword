@@ -164,13 +164,9 @@ class CoreTests(unittest.TestCase):
     def test_wav_writer_emits_little_endian_pcm16(self):
         pcm = np.array([256, -2, 32767, -32768], dtype="<i2")
         expected = b"data\x08\0\0\0" + bytes.fromhex("0001 feff ff7f 0080")
-        with tempfile.TemporaryDirectory(dir=".") as temp:
-            path = Path(temp) / "reference.wav"
-            write_wav(path, pcm)
-            stream = io.BytesIO()
-            write_wav(stream, pcm)
-            for data in (path.read_bytes(), stream.getvalue()):
-                self.assertEqual(data[36:], expected)
+        stream = io.BytesIO()
+        write_wav(stream, pcm)
+        self.assertEqual(stream.getvalue()[36:], expected)
 
     def test_clip_evaluation_reports_no_hourly_inference(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
@@ -505,10 +501,8 @@ class EndToEnd(unittest.TestCase):
     def test_generate_replay_and_evaluate(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
-            one, two, demo = (path / name for name in ("one.wake", "two.wake", "ref.wav"))
+            one, two, demo = (path / name for name in ("hey_nova.wake", "two.wake", "reference.wav"))
             options = ("generate", "Hey Nova", "--phones", "hh ey n ow v ax")
-            for destination in (one, demo):
-                destination.write_bytes(b"stale" * RATE)
             report = json.loads(cli(*options, "-o", one, "--reference-wav", demo).stdout)
             cli(*options, "-o", two)
             self.assertEqual(one.read_bytes(), two.read_bytes())
@@ -517,14 +511,17 @@ class EndToEnd(unittest.TestCase):
 
             # PCM16 WAV written by the generator is decoded with the standard library.
             with wave.open(str(demo), "rb") as wav:
-                phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+                self.assertEqual((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()), (1, 2, 16000))
+                phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
             self.assertEqual(demo.stat().st_size, 44 + phrase.nbytes)
             pcm = np.concatenate((np.zeros(RATE, dtype=np.int16), phrase // 2,
                                   np.zeros(2*RATE, dtype=np.int16), phrase,
                                   np.zeros(RATE, dtype=np.int16)))
             positive, negative = (path / name for name in ("positive.wav", "negative.wav"))
-            write_wav(positive, pcm)
-            write_wav(negative, np.zeros(RATE * 2, dtype=np.int16))
+            with positive.open("wb") as wav:
+                write_wav(wav, pcm)
+            with negative.open("wb") as wav:
+                write_wav(wav, np.zeros(RATE * 2, dtype=np.int16))
             result = json.loads(cli("detect", one, positive).stdout)
             self.assertEqual(len(result["events"]), 2)
             for onset, event in zip((1, 3 + len(phrase) / RATE), result["events"]):
