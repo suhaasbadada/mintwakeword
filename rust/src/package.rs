@@ -120,10 +120,6 @@ impl Wake {
         &self.metadata
     }
 
-    pub fn template_frames(&self) -> usize {
-        self.template.len()
-    }
-
     pub fn threshold(&self) -> f64 {
         self.threshold
     }
@@ -157,7 +153,7 @@ mod tests {
             wake.metadata(),
             &serde_json::from_slice::<Value>(TEST_META).unwrap()
         );
-        assert_eq!(wake.template_frames(), 20);
+        assert_eq!(wake.template, vec![[0; 12]; 20]);
         assert_eq!(wake.threshold(), 2.5);
         assert!(Wake::from_bytes(&test_package(300, 1008.0625, TEST_META)).is_ok());
         assert!(Wake::from_bytes(&test_package(19, 0.0, TEST_META)).is_err());

@@ -4,6 +4,7 @@ import hashlib
 import json
 import struct
 from dataclasses import dataclass
+from numbers import Real
 
 import numpy as np
 
@@ -21,9 +22,19 @@ METADATA_FIELDS = {"phrase", "locale", "phones", "generator"}
 
 
 def check_threshold(value):
-    if not 0 <= value <= MAX_DISTANCE:
+    if not isinstance(value, Real) or not 0 <= value <= MAX_DISTANCE:
         raise ValueError(f"threshold must be between 0 and {MAX_DISTANCE}")
-    return value
+    return float(value)
+
+
+def check_template(template):
+    if (not isinstance(template, np.ndarray) or template.ndim != 2
+            or template.shape[1] != DIMS or template.dtype != np.int8
+            or not MIN_FRAMES <= len(template) <= MAX_FRAMES):
+        raise ValueError("invalid .wake template dimensions or dtype")
+    if np.any(template == -128):
+        raise ValueError("invalid .wake quantization")
+    return template
 
 
 def _metadata_object(pairs):
@@ -59,13 +70,11 @@ class Wake:
         fields = _metadata_object(self.metadata.items())
         meta = json.dumps(fields, sort_keys=True, ensure_ascii=False,
                           separators=(",", ":")).encode("utf-8")
-        count = len(self.template)
-        if (self.template.shape != (count, DIMS) or self.template.dtype != np.int8
-                or not MIN_FRAMES <= count <= MAX_FRAMES or len(meta) > MAX_METADATA
-                or np.any(self.template == -128)):
-            raise ValueError("invalid template dimensions or metadata size")
-        data = HEADER.pack(MAGIC, VERSION, DIMS, FRAME, HOP, count, RATE,
-                           check_threshold(self.threshold)) + meta + self.template.tobytes()
+        if len(meta) > MAX_METADATA:
+            raise ValueError("invalid .wake metadata size")
+        template = check_template(self.template)
+        data = HEADER.pack(MAGIC, VERSION, DIMS, FRAME, HOP, len(template), RATE,
+                           check_threshold(self.threshold)) + meta + template.tobytes()
         return data + hashlib.sha256(data).digest()
 
     @classmethod
@@ -85,6 +94,4 @@ class Wake:
             raise ValueError(".wake checksum mismatch")
         meta = _decode_metadata(data[HEADER.size:meta_end])
         template = np.frombuffer(data[meta_end:end], np.int8).reshape(count, dims)
-        if np.any(template == -128):
-            raise ValueError("invalid .wake quantization")
-        return cls(meta, template, check_threshold(threshold))
+        return cls(meta, check_template(template), check_threshold(threshold))

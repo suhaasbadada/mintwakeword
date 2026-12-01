@@ -11,7 +11,7 @@ from pathlib import Path
 from subprocess import SubprocessError
 
 from .audio import RATE, write_wav
-from .detect import Detector, scan_wav
+from .detect import Detector, scan_wav_stream
 from .generate import DEFAULT_THRESHOLD, VOICE, VOICES, compile_phrase
 from .package import Wake
 
@@ -19,14 +19,24 @@ from .package import Wake
 OUTPUT_ALIAS_ERROR = "package and reference WAV outputs must be distinct files"
 
 
-def _replay(wake, path, threshold):
-    duration, best, events = scan_wav(wake, path, threshold)
+def _replay(wake, path, threshold, *, seen=None):
+    with open(path, "rb") as wav:
+        if seen is not None:
+            stat = os.fstat(wav.fileno())
+            identity = stat.st_dev, stat.st_ino
+            if identity in seen:
+                raise ValueError("each evaluation WAV must be a distinct file")
+            seen.add(identity)
+        duration, best, events = scan_wav_stream(wake, wav, threshold)
     return {"duration_s": duration, "best_distance": best,
             "events": [asdict(event) for event in events]}
 
 
 def _file_identity(path):
-    path = path.resolve()
+    try:
+        path = path.resolve()
+    except RuntimeError as error:
+        raise ValueError(f"cannot resolve path {str(path)!r}: symbolic link loop") from error
     try:
         stat = path.stat()
     except FileNotFoundError:
@@ -70,11 +80,9 @@ def _listen(wake, threshold):
 def _evaluate(args, wake):
     if not args.positive or not args.negative:
         raise ValueError("evaluate requires at least one --positive and one --negative WAV")
-    identities = [_file_identity(path) for path in args.positive + args.negative]
-    if len(identities) != len(set(identities)):
-        raise ValueError("each evaluation WAV must be a distinct file")
-    positives = [_replay(wake, path, args.threshold) for path in args.positive]
-    negatives = [_replay(wake, path, args.threshold) for path in args.negative]
+    seen = set()
+    positives = [_replay(wake, path, args.threshold, seen=seen) for path in args.positive]
+    negatives = [_replay(wake, path, args.threshold, seen=seen) for path in args.negative]
     if any(r["duration_s"] <= 0 for r in positives + negatives):
         raise ValueError("evaluation clips must not be empty")
     misses = sum(not r["events"] for r in positives)

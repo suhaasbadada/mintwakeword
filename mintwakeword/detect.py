@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .audio import DIMS, FRAME, HOP, RATE, features, quantize, read_pcm, wav_samples
-from .package import Wake, check_threshold
+from .package import Wake, check_template, check_threshold
 
 BLOCK = 16  # Feature hops; independent of the caller's PCM chunk sizes.
 SCAN_HOPS = 2
@@ -50,9 +50,10 @@ class Detector:
     """Push mono 16 kHz little-endian PCM16 bytes, call finish once per stream."""
 
     def __init__(self, wake: Wake, threshold=None):
-        self.wake = wake
-        self.threshold = wake.threshold if threshold is None else check_threshold(threshold)
-        m = len(wake.template)
+        stored_threshold = check_threshold(wake.threshold)
+        self.threshold = stored_threshold if threshold is None else check_threshold(threshold)
+        self._template = check_template(wake.template).copy()
+        m = len(self._template)
         self._lengths = tuple((m*r + 50)//100 for r in (70, 85, 100, 115, 130, 145))
         self._pending = bytearray()
         self._history = np.empty((0, DIMS))
@@ -104,7 +105,7 @@ class Detector:
             if not np.any(live):
                 continue
             ix = ix[live]
-            score = dtw(self.wake.template, quantize(history[indices[live]]))
+            score = dtw(self._template, quantize(history[indices[live]]))
             better = score < scores[ix]
             scores[ix[better]] = score[better]
             lengths[ix[better]] = n
@@ -124,14 +125,18 @@ class Detector:
 
 
 def scan_wav(wake, path, threshold=None):
+    with open(path, "rb") as wav:
+        return scan_wav_stream(wake, wav, threshold)
+
+
+def scan_wav_stream(wake, wav, threshold=None):
     detector = Detector(wake, threshold)
     events = []
-    with open(path, "rb") as wav:
-        remaining = wav_samples(wav)
-        seconds = remaining / RATE
-        while remaining:
-            n = min(remaining, 4096)
-            events.extend(detector.feed(read_pcm(wav, n)))
-            remaining -= n
+    remaining = wav_samples(wav)
+    seconds = remaining / RATE
+    while remaining:
+        n = min(remaining, 4096)
+        events.extend(detector.feed(read_pcm(wav, n)))
+        remaining -= n
     events.extend(detector.finish())
     return seconds, detector.best_distance, events

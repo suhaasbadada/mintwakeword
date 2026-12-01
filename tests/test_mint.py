@@ -116,6 +116,31 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([(e.start_s, e.end_s, e.distance) for e in events],
                          [(0.01, 0.165, 0.0), (1.51, 1.665, 0.0)])
 
+    def test_detector_rejects_invalid_in_memory_packages(self):
+        metadata = json.loads(WIRE_META)
+        rows = np.zeros((20, 12), dtype=np.int8)
+        for template, threshold in ((rows, float("inf")), (rows, float("nan")),
+                                    (rows, -1), (rows, 1008.0626),
+                                    (rows[:19], 0), (np.zeros((301, 12), dtype=np.int8), 0),
+                                    (rows[:, :11], 0), (rows.ravel(), 0),
+                                    (rows.astype(np.int16), 0), (np.full_like(rows, -128), 0)):
+            with self.subTest(shape=template.shape, dtype=template.dtype, threshold=threshold):
+                wake = Wake(metadata, template, threshold)
+                with self.assertRaises(ValueError):
+                    wake.encode()
+                for override in (None, 2.5):
+                    with self.assertRaises(ValueError):
+                        Detector(wake, override)
+        with self.assertRaises(ValueError):
+            Detector(Wake(metadata, rows, 0), float("inf"))
+
+    def test_detector_retains_its_validated_template(self):
+        rows = np.zeros((20, 12), dtype=np.int8)
+        detector = Detector(Wake(json.loads(WIRE_META), rows, 0))
+        rows.fill(-128)
+        events = detector.feed(b"\x00\x10" * 3200) + detector.finish()
+        self.assertEqual([(e.start_s, e.end_s, e.distance) for e in events], [(0.01, 0.165, 0.0)])
+
     def test_classic_wav_framing(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
         extensible = (b"\xfe\xff" + fmt[2:] + struct.pack("<HHI", 22, 16, 4)
@@ -179,6 +204,57 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("distinct file", result.stderr)
                 self.assertFalse(result.stdout)
                 alias.unlink()
+
+    def test_evaluation_rejects_aliases_introduced_at_open(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            package, positive, negative, spare, alias = (
+                root / name for name in ("test.wake", "pos.wav", "neg.wav", "spare.wav", "alias.wav"))
+            package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            for clip in (positive, negative, spare):
+                clip.write_bytes(wav_bytes(9000, fmt))
+            real_open = open
+            for label, original in (("--positive", positive), ("--negative", negative),
+                                    ("--negative", positive)):
+                with self.subTest(label=label, original=original):
+                    alias.symlink_to(spare.name)
+
+                    def open_with_alias(path, *args, **kwargs):
+                        if path == alias:
+                            alias.unlink()
+                            alias.symlink_to(original.name)
+                        return real_open(path, *args, **kwargs)
+
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with (patch("builtins.open", side_effect=open_with_alias),
+                          redirect_stdout(stdout), redirect_stderr(stderr)):
+                        status = main(["evaluate", str(package), "--positive", str(positive),
+                                       "--negative", str(negative), label, str(alias)])
+                    self.assertEqual(status, 2)
+                    self.assertIn("distinct file", stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "")
+                    alias.unlink()
+
+    def test_cli_reports_symlink_loops_as_file_errors(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            package, output, loop = (root / name for name in ("test.wake", "out.wake", "loop"))
+            package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            loop.symlink_to(loop.name)
+            for args in (("evaluate", package, "--positive", loop, "--negative", loop),
+                         ("detect", package, loop),
+                         ("generate", "test", "--phones", "t eh s t", "-o", output,
+                          "--reference-wav", loop),
+                         ("generate", "test", "--phones", "t eh s t", "-o", loop,
+                          "--reference-wav", output)):
+                with self.subTest(args=args):
+                    result = cli(*args, check=False)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("loop", result.stderr.lower())
+                    self.assertTrue(result.stderr.startswith("mintwakeword:"))
+                    self.assertFalse(result.stdout)
+                    self.assertFalse(output.exists())
 
     def test_generate_rejects_output_aliases(self):
         with tempfile.TemporaryDirectory() as temp:
