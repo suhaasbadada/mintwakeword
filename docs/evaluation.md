@@ -6,7 +6,7 @@ The `Hey Nova` example generated a 770-byte package (SHA-256 `2b2a338e460b601b9c
 
 In separate target-absent playback at the default `Hey Nova` threshold of **2.0**, Python and Rust each emitted **two false wakes on synthesized `Hey Noah` and two on synthesized `Hey Nora`**. This is an observed failure on synthetic audio, not a false-wake rate or a substitute for the planned study with human speakers.
 
-## Initial human-speech result: no-go at the default threshold
+## Historical sanity check: unrelated phrases only
 
 Development-only check using the first 12 files by name from each of `audio/view glass` (target) and `audio/smart mirror` (non-target) in the [Picovoice wake-word benchmark](https://github.com/Picovoice/wake-word-benchmark). Each was converted with `ffmpeg -ac 1 -ar 16000 -c:a pcm_s16le`; none of these recordings are bundled. With `v y uw g l ae s`, `kal16`, and threshold **2.0**, the baseline missed **12/12** target files and triggered on **0/12** non-target files. Target best distances: 2.781–6.108; non-target: 5.010–6.421. This small, clip-based check is not evidence of an always-on false-wakes/hour rate.
 
@@ -81,6 +81,36 @@ In a three-way test on the same Daniel, Karen, and Samantha synthetic voices, th
 **Phrase present vs. absent:** `--occurrence` compares the probability mass of collapsed phone paths containing the entire phrase with that of paths that never contain it. This permits surrounding speech, requires no fixed list of negative phrases, and does not force a winner. The model's log odds are not calibrated confidence. On the 27 synthetic clips, the three `Hey Free` occurrences scored from −9.03 to −6.05; no other clip scored higher than −11.44. On a separate synthetic Daniel command, `Hey Free turn on the light` scored −2.06 versus −9.87 for `Hey Tree turn on the light`; the smaller gap between that negative and the weakest isolated positive shows why isolated-clip separation is not enough.
 
 **Human clip replay:** With only `View Glass` enrolled (`v j uː ɡ l æ s`), we set the log-odds cutoff to the midpoint between the lowest positive and highest negative on the 12+12 development clips (−30.391), then froze it. On files 13–32 per class, the scorer accepted **20/20 `View Glass`** and **0/20 `Smart Mirror`** clips. Median model inference plus scoring was about 313 ms per clip on the test Mac, excluding model loading and input duration. This is phrase-specific calibration on a filename split, not evidence of a universal threshold, an always-on false-wake rate, or performance on human sound-alikes. The shared research model is not a deployment recommendation.
+
+## Human pilot: normal wake phrases and close negatives
+
+`View Glass` versus `Smart Mirror` is a sanity check, not a release benchmark. Use these name-style wake phrases for the pilot:
+
+| Wake phrase | Required near-miss prompts |
+| --- | --- |
+| Hey Nova | Hey Noah, Hey Nora, Hey Nola |
+| Hey Luna | Hey Luma, Hey Luca, Hey Lulu |
+| Hey Max | Hey Mac, Hey Matt, Hey Maps |
+
+For each phrase, record the wake phrase alone and immediately followed by **“turn on the lights”** with no deliberate pause. Also record the first near miss with that same command. For example, record both “Hey Nova turn on the lights” and “Hey Noah turn on the lights.” Mark the end of “Nova,” not the end of the command, in the positive clip’s `ends_s`.
+
+Use one manifest per target, with the prompt in `spoken` for every positive and near-miss row. Keep the speakers and recording sessions disjoint across development and test; use the same prompt set on both splits. The pilot validator checks prompt coverage and reports per-prompt counts so one recurring confusion can't hide in an aggregate. It validates manifest declarations, not the actual words, speaker identity, or whether a recording is human. Audit those separately. One recording per prompt is enough to run the tool, not enough to judge reliability.
+
+```sh
+uv run --locked python -m mintwakeword.benchmark hey_nova.wake nova-pilot.json --split test --pilot
+```
+
+### Synthetic smoke test on the pilot prompts
+
+We replayed the six required prompts per target using macOS voices Daniel, Karen, and Samantha at 155 words/minute, converted to mono 16 kHz PCM16. The frozen Sherpa probe used its unchanged settings above, with only one target enrolled per run:
+
+| Wake phrase | Isolated targets detected | Targets in commands detected | Near-miss clips falsely accepted |
+| --- | ---: | ---: | ---: |
+| Hey Nova | 3/3 | 3/3 | 0/12 |
+| Hey Luna | 2/3 | 2/3 | 1/12 (`Hey Luma`) |
+| Hey Max | 3/3 | 3/3 | 1/12 (`Hey Mac`) |
+
+This makes the test more relevant, not more representative of human performance. It exercises the Sherpa research probe, not the default `.wake` detector or the experimental CTC scorer. The human pilot has not run yet.
 
 ## Next accuracy gate
 
