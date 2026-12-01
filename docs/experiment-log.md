@@ -35,3 +35,7 @@ These are historical smoke checks, not measurements of human accuracy and not ch
 2. Point to the reproducible command and a manifest or fixture generator. Record prompt, split, voice/session policy, and negative exposure. Keep consented recordings and private paths out of Git.
 3. Freeze the operating point before independent evaluation. Publish hits, misses, false accepts with denominators, and timing when measured. Separate synthetic, human clip, and continuous-stream evidence; include null results and regressions.
 4. State the decision and any known confounds. Commit the record with its harness and tests and push the research branch. Updating this log does not authorize a product merge or deployment.
+
+## Next evaluation milestone
+
+Run the fixed shared-model baseline on consented Neo, Mycroft, Copernicus, and Nova speech, including near misses and continuous background audio. The [numeric pilot gate](evaluation.md#next-accuracy-gate) now reports insufficient evidence separately for each metric. No human pilot has been run for these phrases.

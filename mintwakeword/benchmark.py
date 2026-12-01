@@ -157,6 +157,25 @@ def _pilot_coverage(rows, target):
     return target
 
 
+def pilot_gate(report):
+    """Check numeric pilot criteria, not corpus provenance or hardware readiness."""
+    if report['split'] != 'test' or not report.get('pilot_target'):
+        raise ValueError('pilot gate requires the test split and pilot prompt coverage')
+    metrics = report['overall']
+    checks = {}
+    for key, limit, minimum in (
+        ('targets', 30, True),
+        ('background_hours', 20, True),
+        ('miss_rate', .15, False),
+        ('false_wakes_per_hour_upper_95', .5, False),
+        ('phrase_end_p95_s', .5, False),
+    ):
+        value = metrics[key]
+        passed = value is not None and math.isfinite(value) and (value >= limit if minimum else value <= limit)
+        checks[key] = dict(value=value, limit=limit, comparison='>=' if minimum else '<=', passed=passed)
+    return dict(passed=all(check['passed'] for check in checks.values()), checks=checks)
+
+
 def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None):
     """Replay one split using a callback returning (duration, emitted times)."""
     if split not in ("dev", "test") or not all(math.isfinite(t) and t >= 0 for t in (early, late)):
@@ -190,7 +209,10 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--split", required=True, choices=("dev", "test"))
     parser.add_argument("--pilot", action="store_true", help="require pilot prompts for the package's phrase")
+    parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
     args = parser.parse_args()
+    if args.gate and (not args.pilot or args.split != 'test'):
+        parser.error('--gate requires --split test --pilot')
     try:
         with args.package.open("rb") as package:
             package_bytes = package.read(MAX_BYTES + 1)
@@ -206,7 +228,11 @@ def main():
     except (OSError, ValueError) as exc:
         parser.exit(2, f"benchmark: {exc}\n")
     report.update(package_sha256=hashlib.sha256(package_bytes).hexdigest(), threshold=wake.threshold)
+    if args.gate:
+        report['pilot_gate'] = pilot_gate(report)
     print(json.dumps(report, indent=2, sort_keys=True))
+    if args.gate and not report['pilot_gate']['passed']:
+        parser.exit(1)
 
 
 if __name__ == "__main__":

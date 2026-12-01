@@ -11,7 +11,7 @@ import tempfile
 import numpy as np
 
 from mintwakeword.audio import RATE, read_pcm, wav_samples
-from mintwakeword.benchmark import run as benchmark
+from mintwakeword.benchmark import pilot_gate, run as benchmark
 
 
 CHUNK = RATE // 10
@@ -92,10 +92,13 @@ def main():
     parser.add_argument("--manifest", type=Path, help="annotated benchmark instead of a WAV list")
     parser.add_argument("--split", choices=("dev", "test"))
     parser.add_argument("--pilot", action="store_true", help="require positives and close negative prompts")
+    parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
     parser.add_argument("--beam", type=int, default=4, help="maximum active decoder paths")
     parser.add_argument("--boost", type=float, default=1.0, help="keyword search bias")
     parser.add_argument("wavs", type=Path, nargs="*")
     args = parser.parse_args()
+    if args.gate and (not args.manifest or not args.pilot or args.split != 'test'):
+        parser.error('--gate requires --manifest, --split test and --pilot')
     if not 1 <= args.beam <= 64 or not math.isfinite(args.boost) or not 0 <= args.boost <= 8:
         parser.error("use a beam of 1–64 and a finite keyword boost of 0–8")
     if args.manifest is not None:
@@ -115,7 +118,11 @@ def main():
                                    pilot_target=phrases[0] if args.pilot else None)
                 result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=0.25,
                               beam=args.beam, boost=args.boost, chunk_s=CHUNK / RATE, padding_s=TAIL / RATE)
+                if args.gate:
+                    result['pilot_gate'] = pilot_gate(result)
                 print(json.dumps(result, indent=2, sort_keys=True))
+                if args.gate and not result['pilot_gate']['passed']:
+                    parser.exit(1)
                 return
             for path in args.wavs:
                 print(json.dumps(replay(spotter, path)))
