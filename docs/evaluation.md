@@ -63,6 +63,25 @@ On the same 20 human `View Glass` and 20 human `Smart Mirror` clips described ab
 
 **Transcript gate (rejected):** A second pass with `faster-whisper` 1.2.1 and frozen `base.en` (CPU INT8, greedy decoding, no prompt, up to two seconds of real audio preceding each candidate's emission) rejected the `Hey Tree` false wake. Requiring the exact phrase as contiguous transcript words also dropped 3 of 9 synthetic targets and 1 of 18 human `View Glass` candidates, reducing overall human target recall from 18/20 to 17/20 with false accepts unchanged at 0/20. Median verifier inference was about 395 ms per candidate on the test Mac, excluding time spent waiting for the first-stage candidate. This was a development replay, not real-time latency validation. Do not ship a hard transcript gate on this evidence; test score-based acoustic separation on independent human near-misses instead.
 
+The experimental CTC scorer (`experiments/ctc_score.py`) sums over all frame alignments for each candidate pronunciation and computes the log-probability gap over the best listed alternative. It operates on a cropped audio window and needs frame probabilities from a separate frozen CTC model; it cannot consume the current Sherpa transducer's output. Its arithmetic is tested against exhaustive alignment enumeration.
+
+`experiments/phoneme_replay.py` connects the scorer to a pinned frozen Wav2Vec2 phoneme model. Run it on short, individually bounded mono PCM16 clips:
+
+```sh
+uv run --locked --with torch==2.8.0 --with transformers==4.57.6 \
+  python -m experiments.phoneme_replay --occurrence \
+  --phones 'free=h eɪ f ɹ iː' --phones 'tree=h eɪ t ɹ iː' \
+  --phones 'flee=h eɪ f l iː' hey_free.wav hey_tree.wav hey_flee.wav
+```
+
+The first run downloads the shared research model. This probe reports raw alignment scores, not wake events: selecting the top listed phrase does not reject unrelated speech. Its compute time excludes model loading and is not streaming latency.
+
+In a three-way test on the same Daniel, Karen, and Samantha synthetic voices, the intended pronunciation ranked first on all nine `Hey Free`, `Hey Tree`, and `Hey Flee` clips. This includes the Daniel `Hey Tree` clip that the Sherpa probe misidentified as `Hey Free`. Repeating with `HF_HUB_OFFLINE=1` yielded the same scores. The unrelated `Hey Plan` and `Hey Nova` controls also got a top-ranked candidate, illustrating why ranking alone cannot decide when to wake.
+
+**Phrase present vs. absent:** `--occurrence` compares the probability mass of collapsed phone paths containing the entire phrase with that of paths that never contain it. This permits surrounding speech, requires no fixed list of negative phrases, and does not force a winner. The model's log odds are not calibrated confidence. On the 27 synthetic clips, the three `Hey Free` occurrences scored from −9.03 to −6.05; no other clip scored higher than −11.44. On a separate synthetic Daniel command, `Hey Free turn on the light` scored −2.06 versus −9.87 for `Hey Tree turn on the light`; the smaller gap between that negative and the weakest isolated positive shows why isolated-clip separation is not enough.
+
+**Human clip replay:** With only `View Glass` enrolled (`v j uː ɡ l æ s`), we set the log-odds cutoff to the midpoint between the lowest positive and highest negative on the 12+12 development clips (−30.391), then froze it. On files 13–32 per class, the scorer accepted **20/20 `View Glass`** and **0/20 `Smart Mirror`** clips. Median model inference plus scoring was about 313 ms per clip on the test Mac, excluding model loading and input duration. This is phrase-specific calibration on a filename split, not evidence of a universal threshold, an always-on false-wake rate, or performance on human sound-alikes. The shared research model is not a deployment recommendation.
+
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
