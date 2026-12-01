@@ -105,8 +105,10 @@ impl Wake {
             return Err(invalid_data("invalid .wake quantization"));
         }
         let template = payload
-            .chunks_exact(DIMS)
-            .map(|row| std::array::from_fn(|i| row[i] as i8))
+            .as_chunks::<DIMS>()
+            .0
+            .iter()
+            .map(|row| row.map(|coefficient| coefficient as i8))
             .collect();
         let threshold = check_threshold(f64::from_le_bytes(data[16..24].try_into().unwrap()))?;
         Ok(Self {
