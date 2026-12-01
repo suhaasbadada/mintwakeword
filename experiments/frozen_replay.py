@@ -1,7 +1,9 @@
 """Offline replay probe for the fixed INT8 Sherpa GigaSpeech KWS model."""
 
 import argparse
+from contextlib import contextmanager
 import json
+import math
 from pathlib import Path
 import re
 import tempfile
@@ -9,6 +11,7 @@ import tempfile
 import numpy as np
 
 from mintwakeword.audio import RATE, read_pcm, wav_samples
+from mintwakeword.benchmark import run as benchmark
 
 
 CHUNK = RATE // 10
@@ -44,47 +47,76 @@ def replay(spotter, path):
     return dict(wav=str(path), duration_s=count / RATE, events=events)
 
 
+@contextmanager
+def open_spotter(model, phrases, *, beam=4, boost=1.0):
+    import sherpa_onnx
+    from sentencepiece import SentencePieceProcessor
+
+    phrases = [' '.join(p.upper().split()) for p in phrases]
+    if not phrases or len(set(phrases)) != len(phrases) or any(
+        not re.fullmatch(r'[A-Z]+(?: [A-Z]+)*', p) for p in phrases
+    ):
+        raise ValueError('use distinct phrases containing only English letters and spaces')
+    model = Path(model).resolve()
+    tokens = model / 'tokens.txt'
+    components = {name: model / f'{name}-epoch-12-avg-2-chunk-16-left-64.int8.onnx'
+                  for name in ('encoder', 'decoder', 'joiner')}
+    bpe = model / 'bpe.model'
+    for path in (tokens, bpe, *components.values()):
+        if not path.is_file():
+            raise ValueError(f'missing model file: {path}')
+    tokenizer = SentencePieceProcessor(model_file=str(bpe))
+    known_tokens = {line.split()[0] for line in tokens.read_text(encoding='utf-8').splitlines() if line.strip()}
+    encoded = tokenizer.encode(phrases, out_type=str)
+    if any(not parts or any(p == '<unk>' or p not in known_tokens for p in parts) for parts in encoded):
+        raise ValueError('a phrase contains tokens the acoustic model cannot recognize')
+    with tempfile.TemporaryDirectory(prefix='mint-frozen-') as temp:
+        key_path = Path(temp) / 'keywords.txt'
+        key_path.write_text(''.join(f"{' '.join(parts)} @{phrase.replace(' ', '_')}\n"
+                                    for phrase, parts in zip(phrases, encoded, strict=True)), encoding='utf-8')
+        yield sherpa_onnx.KeywordSpotter(
+            tokens=str(tokens), keywords_file=str(key_path), num_threads=1,
+            keywords_threshold=0.25, max_active_paths=beam, keywords_score=boost,
+            num_trailing_blanks=1, **{name: str(path) for name, path in components.items()},
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("model", type=Path)
     parser.add_argument("--phrase", action="append", required=True)
-    parser.add_argument("wavs", type=Path, nargs="+")
+    parser.add_argument("--manifest", type=Path, help="annotated benchmark instead of a WAV list")
+    parser.add_argument("--split", choices=("dev", "test"))
+    parser.add_argument("--pilot", action="store_true", help="require positives and close negative prompts")
+    parser.add_argument("--beam", type=int, default=4, help="maximum active decoder paths")
+    parser.add_argument("--boost", type=float, default=1.0, help="keyword search bias")
+    parser.add_argument("wavs", type=Path, nargs="*")
     args = parser.parse_args()
+    if not 1 <= args.beam <= 64 or not math.isfinite(args.boost) or not 0 <= args.boost <= 8:
+        parser.error("use a beam of 1–64 and a finite keyword boost of 0–8")
+    if args.manifest is not None:
+        if args.wavs or not args.split or len(args.phrase) != 1:
+            parser.error("manifest replay takes --split, exactly one --phrase, and no WAV arguments")
+    elif not args.wavs or args.split or args.pilot:
+        parser.error("supply WAV arguments, or use --manifest with --split")
     phrases = [" ".join(p.upper().split()) for p in args.phrase]
-    if len(set(phrases)) != len(phrases) or any(not re.fullmatch(r"[A-Z]+(?: [A-Z]+)*", p) for p in phrases):
-        parser.error("use distinct phrases containing only English letters and spaces")
+    try:
+        with open_spotter(args.model, phrases, beam=args.beam, boost=args.boost) as spotter:
+            if args.manifest is not None:
+                def replay_annotated(path):
+                    clip = replay(spotter, path)
+                    return clip['duration_s'], (event['emitted_s'] for event in clip['events'])
 
-    import sherpa_onnx
-    from sentencepiece import SentencePieceProcessor
-
-    model = args.model.resolve()
-    tokens = str(model / "tokens.txt")
-    components = {name: model / f"{name}-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
-                  for name in ("encoder", "decoder", "joiner")}
-    bpe = model / "bpe.model"
-    for path in (Path(tokens), bpe, *components.values()):
-        if not path.is_file():
-            parser.error(f"missing model file: {path}")
-    tokenizer = SentencePieceProcessor(model_file=str(bpe))
-    known_tokens = {line.split()[0] for line in Path(tokens).read_text(encoding="utf-8").splitlines() if line.strip()}
-    encoded = tokenizer.encode(phrases, out_type=str)
-    if any(not parts or any(p == "<unk>" or p not in known_tokens for p in parts) for parts in encoded):
-        parser.error("a phrase contains tokens the acoustic model cannot recognize")
-    keywords = [f"{' '.join(parts)} @{phrase.replace(' ', '_')}\n"
-                for phrase, parts in zip(phrases, encoded, strict=True)]
-    with tempfile.TemporaryDirectory(prefix="mint-frozen-") as temp:
-        key_path = Path(temp) / "keywords.txt"
-        key_path.write_text("".join(keywords), encoding="utf-8")
-        spotter = sherpa_onnx.KeywordSpotter(
-            tokens=tokens, keywords_file=str(key_path), num_threads=1,
-            keywords_threshold=0.25, max_active_paths=4, keywords_score=1.0,
-            num_trailing_blanks=1, **{name: str(path) for name, path in components.items()},
-        )
-        for path in args.wavs:
-            try:
+                result = benchmark(args.manifest, args.split, replay_annotated,
+                                   pilot_target=phrases[0] if args.pilot else None)
+                result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=0.25,
+                              beam=args.beam, boost=args.boost, chunk_s=CHUNK / RATE, padding_s=TAIL / RATE)
+                print(json.dumps(result, indent=2, sort_keys=True))
+                return
+            for path in args.wavs:
                 print(json.dumps(replay(spotter, path)))
-            except (OSError, ValueError) as exc:
-                parser.exit(2, f"frozen replay: {exc}\n")
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"frozen replay: {exc}\n")
 
 
 if __name__ == "__main__":

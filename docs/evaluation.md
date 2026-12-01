@@ -1,5 +1,7 @@
 # Evaluation
 
+See the [experiment log](experiment-log.md) for an index of results and decisions, including unsuccessful approaches.
+
 ## What we verified
 
 The `Hey Nova` example generated a 770-byte package (SHA-256 `2b2a338e460b601b9c9551959ab22a5d9a7101677bd20f22cdbbdd27b703d890`) on Apple Silicon with Homebrew Flite 2.2 `kal16` and NumPy 2.2.6. Its synthesized reference scored 0 at the best alignment. The automated smoke test puts two instances into a longer WAV, reduces the amplitude of one, asserts event timing and silence rejection, and compares output with and without alternate PCM chunk boundaries. This does not measure human recognition.
@@ -91,6 +93,9 @@ In a three-way test on the same Daniel, Karen, and Samantha synthetic voices, th
 | Hey Nova | Hey Noah, Hey Nora, Hey Nola |
 | Hey Luna | Hey Luma, Hey Luca, Hey Lulu |
 | Hey Max | Hey Mac, Hey Matt, Hey Maps |
+| Hey Neo | Hey Leo, Hey Neil, Hey Nia |
+| Hey Mycroft | Hey Minecraft, Hey Microsoft |
+| Hey Copernicus | Hey Copernican, Hey Copenhagen |
 
 For each phrase, record the wake phrase alone and immediately followed by **“turn on the lights”** with no deliberate pause. Also record the first near miss with that same command. For example, record both “Hey Nova turn on the lights” and “Hey Noah turn on the lights.” Mark the end of “Nova,” not the end of the command, in the positive clip’s `ends_s`.
 
@@ -99,6 +104,16 @@ Use one manifest per target, with the prompt in `spoken` for every positive and 
 ```sh
 uv run --locked python -m mintwakeword.benchmark hey_nova.wake nova-pilot.json --split test --pilot
 ```
+
+The shared model can now run the same annotated manifest directly, without generating a template:
+
+```sh
+uv run --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+  python -m experiments.frozen_replay /path/to/model --phrase 'Hey Neo' \
+  --manifest neo-pilot.json --split test --pilot
+```
+
+This uses the same speaker-disjoint manifest checks, near-miss counts, and background-audio exposure estimates as the `.wake` benchmark. The reported latency is decoder emission time relative to an annotation, not wall-clock or microphone latency.
 
 ### Synthetic smoke test on the pilot prompts
 
@@ -112,9 +127,103 @@ We replayed the six required prompts per target using macOS voices Daniel, Karen
 
 This makes the test more relevant, not more representative of human performance. It exercises the Sherpa research probe, not the default `.wake` detector or the experimental CTC scorer. The human pilot has not run yet.
 
+## Offline contrastive verifier probe
+
+[DS-KWS](https://arxiv.org/abs/2510.10740) separates streaming candidate search from a learned phoneme verifier. [CTC-based Word Spotter](https://arxiv.org/abs/2406.07096) compares a biased match against competing speech instead of accepting it on its own score. Neither paper validates our implementation. As a separate development probe, `experiments/whisper_prefix.py` uses a pinned offline Whisper base model and scores proposed transcript prefixes directly. It reports the target log probability and its margin over explicit rivals, rather than requiring a matching decoded transcript. It assumes the phrase starts the bounded clip; it is not an arbitrary-position detector. Longer tokenizations can incur a penalty. A positive margin alone is not sufficient to wake.
+
+With the pinned Hugging Face snapshot already cached:
+
+```sh
+uv run --locked --with torch==2.8.0 --with transformers==4.57.6 \
+  python -m experiments.whisper_prefix --target 'Hey Neo' \
+  --rival 'Hey Leo' --rival 'Hey Neil' --rival 'Hey Nia' *.wav
+```
+
+Development smoke test: synthesize each target and listed rival alone and followed by “turn on the lights” (no inserted pause), using macOS Samantha, Karen, and Daniel at 155 words/minute. Use “Please open the window” with and without the suffix as an unrelated control. Convert to mono PCM16 at 16 kHz. These clips are not human accuracy data.
+
+| Target | Explicit rivals | Targets with margin > 0 | Other clips with margin > 0 |
+| --- | --- | ---: | ---: |
+| Hey Neo | Leo, Neil, Nia | 6/6 | 0/24 |
+| Hey Mycroft | Minecraft, Microsoft | 1/6 | 0/18 |
+| Hey Copernicus | Copenhagen, Copernican | 6/6 | 2/18 |
+| Hey Nova | Noah, Nora | 6/6 | 0/18 |
+
+Median scoring time was 167–184 ms across the four groups on the development Mac (excludes startup, audio capture, and candidate search). Mycroft had separated target prefix scores on these clips even though most lost to a listed rival; Copernicus had two negative clips outrank the rivals. Do not ship a margin-only gate or tune separate cutoffs on this sample. The browser still uses its existing wake models and thresholds.
+
+## Variant and rival decoder replay
+
+`experiments/contrastive_replay.py` compares three scores on the **same** frozen phoneme logits: a single target pronunciation, the probability of matching **any** compiled variant versus none, and that same variant score penalized when a listed rival has stronger evidence. The variant graph accumulates each CTC path once, even if it matches multiple variants. A rival can reduce a score but cannot raise it. This is a bounded-clip research decoder, not a new `.wake` format or a streaming implementation.
+
+```sh
+uv run --locked --with torch==2.8.0 --with transformers==4.57.6 \
+  python -m experiments.contrastive_replay \
+  --target 'hh ey k ow p er n iy k ax s' \
+  --target 'hh ey k ax p er n ih k ax s' \
+  --target 'hh ey k ax p er n iy k ax s' \
+  --rival 'hh ey k ow p ax n hh ey g ax n' \
+  --rival 'hh ey k ax p er n ih k ax n' *.wav
+```
+
+Replayed synthetic voices using the prompts and generation settings from the preceding section. The cut point stayed at the local phoneme preview's `-8`; selected pronunciation variants and rivals are development choices, not a blind evaluation. Each cell gives target hits / six and false accepts / negative clips.
+
+| Target | Single pronunciation | Variant union | Variant union + rival penalty |
+| --- | --- | --- | --- |
+| Hey Neo | 3/6, 3/24 | 3/6, 3/24 | 3/6, 0/24 |
+| Hey Mycroft | 6/6, 0/18 | 6/6, 0/18 | 6/6, 0/18 |
+| Hey Copernicus | 0/6, 0/18 | 3/6, 0/18 | 3/6, 0/18 |
+
+Mycroft variants differ on `ao`/`aa`; Neo uses `hh ey n iy ow` alone. Neo rivals were `hh ey l iy ow`, `hh ey n iy l`, and `hh ey n iy ax`. Mycroft rivals were `hh ey m ay n k r ae f t` and `hh ey m ay k r ax s ao f t`. A retrospective threshold sweep still cannot perfectly separate Neo or Copernicus from controls: even a cutoff just above the strongest negative would recover only 3/6 and 5/6, respectively. This favors testing a better shared acoustic front end on those misses rather than lowering the cutoff globally. No live thresholds were changed.
+
+The decoder now also accepts contiguous frame chunks (`--chunk-frames 8` in the replay tool). It retains its state across chunk boundaries and aggregates acoustic tokens unused by its pronunciation graph into a single filler column. This is exact for the occurrence statistic and is checked against exhaustive path enumeration. The acoustic front end still computes logits from a whole short clip, and occurrence state must be reset between bounded windows; this is not yet always-on mic inference.
+
+## Held-out score fusion replay
+
+Inspired by [U2-KWS](https://arxiv.org/abs/2312.09760) and [BOSARIS](https://arxiv.org/abs/1304.2865), `experiments/fusion_replay.py` measures whether the existing offline models make complementary mistakes. It compares the rival-penalized CTC score, Whisper's forced-prefix log probability, and an equal-weight average of their standardized scores. Each branch is divided by target token count first. For each test phrase/voice pair, both that phrase **and** that voice are excluded from calibration. Fusion is standardized on calibration negatives only; all three thresholds reject every calibration negative, including ties. That rule does not fix the false-accept rate on unseen audio. The hand-authored pronunciations and prompts were selected in earlier experiments, so the holdout applies to score calibration, not to every development decision.
+
+Run with the pinned phoneme and Whisper snapshots already cached:
+
+```sh
+uv run --locked --with torch==2.8.0 --with transformers==4.57.6 \
+  python -m experiments.fusion_replay manifest.json --scores-out scores.json
+```
+
+The manifest has a `phrases` object keyed by exact target text, each value containing a `phones` list of Flite transcriptions (canonical first) and a `rivals` object mapping rival text to a Flite transcription. `clips` is a list of rows with `phrase`, `speaker`, `positive` (Boolean), and `wav` (path relative to the manifest). Clips are bounded mono 16 kHz PCM16 and positives should begin with the target phrase. Use consistent speaker IDs across phrases.
+
+On the same four synthetic prompt groups and three synthetic voices described above, results were **17/24 hits, 3/78 false accepts** for CTC alone, **6/24, 6/78** for Whisper alone, and **16/24, 2/78** for fusion. The 78 negatives are phrase/clip trials, not necessarily distinct waveforms. Fusion reduced Mycroft false accepts from 3 to 1 with no extra misses, but introduced one Copernicus false accept and lost one Neo hit. It did **not** improve overall recall and was not shipped. This does not validate any model on human speech or continuous background audio.
+
+## Alternative acoustic encoder and rate robustness
+
+Regenerate the four-phrase synthetic corpus with `python -m experiments.synthetic_pilot /path/to/new-directory` on macOS with the specified `say` voices and FFmpeg installed. Use the resulting `manifest.json` with `fusion_replay`.
+
+* `--secondary english-phones` compares the existing front end with [MultiBridge wav2vec-LnNor-IPA-ft](https://huggingface.co/MultiBridge/wav2vec-LnNor-IPA-ft), pinned in `experiments/english_phoneme.py`. Cache `config.json`, `preprocessor_config.json`, `vocab.json`, and `model.safetensors` from that revision first. Both branches use the same rival-penalized occurrence decoder; the English checkpoint uses its own phoneme IDs and explicit word separators are treated as non-phone frames. Its published phone recognition evaluation is not proof of wake-word accuracy.
+* `--secondary rate-bank` takes the strongest score from the original and two fixed resampled versions (0.9× and 1.1×), using one acoustic model. Those perturbations change pitch and duration together; they do not test microphone capture or generalize to arbitrary voice differences.
+
+With the same held-out calibration procedure as above, the existing phoneme encoder yielded **17/24 hits, 3/78 false accepts**. The English encoder produced **8/24, 10/78**; combining it with the existing encoder produced **14/24, 8/78**. Rate-bank and rate-bank fusion decisions matched the original counts for all four phrases, with no measured gain. These are synthetic-only results. Neither branch was shipped, and no live thresholds changed.
+
+### Shared-model search width
+
+`frozen_replay` also accepts `--beam` and `--boost`. Defaults remain 4 and 1.0. On the 102-trial synthetic corpus, widening the beam to 12 while keeping the boost and threshold fixed increased hits from **13/24 to 19/24** and false accepts from **2/78 to 3/78**. Copernicus improved from 2/6 to 6/6 with no false accepts in its 18 negative trials. Increasing boost further did not improve overall results.
+
+On a separate isolated-phrase check with synthetic Moira, Rishi, and Tessa voices, widening the beam improved Copernicus from 1/3 to 2/3 with no false accepts for that phrase. Pooled across the four phrases, hits went from 5/12 to 7/12 and false accepts from 1/27 to 3/27. This is evidence that the search sometimes discards viable paths, but a wider beam is not a safe global replacement. Neither check measures human accuracy, false wakes per hour, or browser runtime cost.
+
+### Verify only the extra candidates
+
+`experiments/cascade_replay.py` keeps every default-search decision and checks only additional wide-search hits with the existing phoneme decoder. For each test phrase and voice, calibration excludes negatives scored against that target phrase and negatives from that voice. The cutoff is the highest length-normalized, rival-penalized phoneme score in that calibration set, with ties rejected.
+
+```sh
+uv run --locked --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+  --with torch==2.8.0 --with transformers==4.57.6 \
+  python -m experiments.cascade_replay /path/to/model /path/to/synthetic/manifest.json
+```
+
+On the 102-trial synthetic corpus, the cascade detected **18/24 targets vs. 13/24** for default search, with **2/78 false accepts** for both. Copernicus went from 2/6 to 5/6; Mycroft went from 0/6 to 2/6. Verification rejected the additional wide-search false accept but also rejected one Copernicus hit. It cannot remove false accepts from default search by design. The verifier sees the whole bounded clip, not a candidate-local window, and the width and cascade design were developed using these prompts. This establishes a candidate for independent evaluation, not a release operating point.
+
+In a second check, generate isolated utterances with `synthetic_pilot --isolated --voice Moira --voice Rishi --voice Tessa` and pass the original corpus via `cascade_replay --calibration`. The test kept those three voices out of calibration. The cascade improved hits from **6/12 to 7/12**, but false accepts rose from **1/39 to 2/39**. Copernicus gained one hit with no additional false accepts; Mycroft introduced a false accept without a gain in hits. The narrower improvement did not transfer at the same false-accept count, so do not ship the cascade on this evidence.
+
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
 2. Tune the template voice and threshold on development only. Freeze both for an independent test using the annotated benchmark above.
 3. Stream at least 20 hours of unique target-absent recordings through the same detector; record false wakes/hour and uncertainty. Include conversations, media, and silence; report scripted near misses separately. With zero false wakes over H hours, the one-sided 95% Poisson bound is approximately 3/H. For source material see [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) and [CHiME-6](https://openslr.org/150); respect their terms.
 4. Proposed pilot gate: ≤15% misses and a 95% upper bound ≤0.5 false wakes/hour at one locked operating point, p95 phrase-end latency ≤500 ms on target hardware. Report counts and uncertainty separately for each claimed accent group; do not hide a failing group in a pooled average or claim support for unsampled accents. If no setting meets both accuracy criteria, compare a small deterministic bank of pronunciation variants with a fixed acoustic-model keyphrase detector on the same split. Recalibrate any template bank as a unit: trying more variants also increases chances for false wakes. Do not train a model per phrase or present synthetic self-matches as human accuracy.
+#

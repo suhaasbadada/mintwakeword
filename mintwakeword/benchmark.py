@@ -16,6 +16,9 @@ PILOT_RIVALS = {
     "hey nova": ("hey noah", "hey nora", "hey nola"),
     "hey luna": ("hey luma", "hey luca", "hey lulu"),
     "hey max": ("hey mac", "hey matt", "hey maps"),
+    "hey neo": ("hey leo", "hey neil", "hey nia"),
+    "hey mycroft": ("hey minecraft", "hey microsoft"),
+    "hey copernicus": ("hey copernican", "hey copenhagen"),
 }
 PILOT_COMMAND = "turn on the lights"
 

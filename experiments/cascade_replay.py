@@ -1,0 +1,89 @@
+"""Test whether phoneme verification makes wider keyword search useful."""
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+
+from experiments.contrastive_replay import Detector, emissions, scores
+from experiments.frozen_replay import open_spotter, replay
+from experiments.phoneme_replay import audio
+
+
+@dataclass(frozen=True)
+class Trial:
+    phrase: str
+    speaker: str
+    positive: bool
+    narrow: bool
+    wide: bool
+    phoneme: float | None
+
+
+def compare(trials, *, calibration=None):
+    if not trials:
+        raise ValueError('no trials')
+    if calibration is not None and {r.speaker for r in trials} & {r.speaker for r in calibration}:
+        raise ValueError('calibration and evaluation speakers must be disjoint')
+    result = defaultdict(lambda: {m: dict(hits=0, false_accepts=0)
+                                  for m in ('narrow', 'wide', 'cascade')})
+    thresholds = {}
+    for row in trials:
+        key = row.phrase, row.speaker
+        if key not in thresholds:
+            negatives = [r.phoneme for r in (trials if calibration is None else calibration)
+                         if not r.positive and r.phrase != row.phrase
+                         and r.speaker != row.speaker and r.phoneme is not None]
+            if not negatives or any(math.isnan(s) for s in negatives):
+                raise ValueError(f'{key}: missing or invalid calibration negative scores')
+            thresholds[key] = max(negatives)
+        if row.wide and not row.narrow and (row.phoneme is None or math.isnan(row.phoneme)):
+            raise ValueError(f'{key}: missing or invalid verifier score for extra candidate')
+        accepted = row.narrow or (row.wide and row.phoneme > thresholds[key])
+        count = 'hits' if row.positive else 'false_accepts'
+        for method, hit in (('narrow', row.narrow), ('wide', row.wide), ('cascade', accepted)):
+            result[row.phrase][method][count] += int(hit)
+    return dict(result)
+
+
+def collect(model, manifest, detector):
+    data = json.loads(manifest.read_text())
+    trials = []
+    for phrase, spec in data['phrases'].items():
+        targets = [detector.tokens(p) for p in spec['phones']]
+        rivals = [detector.tokens(p) for p in spec['rivals'].values()]
+        if not targets or not rivals or set(targets) & set(rivals):
+            raise ValueError('each phrase needs one or more pronunciations and distinct rivals')
+        with open_spotter(model, [phrase], beam=4) as narrow, open_spotter(model, [phrase], beam=12) as wide:
+            for row in data['clips']:
+                if row['phrase'] != phrase:
+                    continue
+                path = manifest.parent / row['wav']
+                score = None
+                short = bool(replay(narrow, path)['events'])
+                broad = bool(replay(wide, path)['events'])
+                # Calibration uses all negative clips. At test time only extra
+                # wide-beam candidates would need the second encoder.
+                if not row['positive'] or (broad and not short):
+                    probs, blank = emissions(detector, audio(path))
+                    score = scores(probs, targets, rivals, blank=blank)['contrast'] / len(targets[0])
+                trials.append(Trial(phrase, row['speaker'], row['positive'], short, broad, score))
+    return trials
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('model', type=Path)
+    parser.add_argument('manifest', type=Path)
+    parser.add_argument('--calibration', type=Path, help='separate manifest with disjoint speaker IDs')
+    args = parser.parse_args()
+    detector = Detector()
+    calibration = collect(args.model, args.calibration, detector) if args.calibration else None
+    trials = collect(args.model, args.manifest, detector)
+    print(json.dumps(compare(trials, calibration=calibration), indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

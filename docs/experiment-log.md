@@ -1,0 +1,35 @@
+# MintWakeWord experiment log
+
+This is the index of measured work, including negative results. [Evaluation](evaluation.md) has the detailed protocols, commands, model pins, and release criteria. The [synthetic fixture generator](../experiments/synthetic_pilot.py) records the text, phone variants, voice IDs, and negatives used in the recent replays. It generates audio locally; neither recordings nor model weights are checked in.
+
+## Results at a glance
+
+| Experiment | Method and evidence | Decision |
+| --- | --- | --- |
+| Deterministic `.wake` v1 | Flite reference, quantized MFCCs, banded DTW; shared Python/Rust format. The development-tuned template hit 12/20 held-out human View Glass examples, with 1/20 unrelated Smart Mirror false accepts. | Keep as compatibility baseline; not an always-on accuracy claim. |
+| Frozen GigaSpeech spotter | One model, text tokenization, no phrase-specific training. Same human filename split: 18/20 hits, 0/20 unrelated false accepts. Synthetic pilot also exercised near-misses and commands. | Useful comparator; the human negatives were not sound-alikes. |
+| Greedy transcript gate | Require the exact transcript after a Sherpa candidate. Rejected a known synthetic false accept but reduced hits on synthetic targets and the human split. | Rejected. |
+| Frozen phoneme CTC | Compare mass of alignments containing the pronunciation against those without it. On View Glass vs. Smart Mirror: 20/20 and 0/20 after calibrating on the development filename split. | Useful research baseline; threshold is not portable evidence. |
+| Forced-prefix Whisper | Score proposed utterance starts rather than requiring an exact decoded transcript. With a positive rival margin, Neo hit 6/6 synthetic clips with 0/24 false accepts; Mycroft hit only 1/6; Copernicus hit 6/6 with 2/18 false accepts. | Rejected as a standalone decision rule. |
+| Pronunciation union and rival scoring | Keep the same phoneme model and cutoff; count paths matching any allowed variant once and penalize stronger rival evidence. Copernicus improved 0/6 to 3/6; Neo stayed at 3/6 while false accepts dropped from 3/24 to 0/24. | Keep as experimental decoder; misses remain. Chunked and whole-clip scores agreed on 12 synthetic clips. |
+| CTC + Whisper score fusion | Exclude the tested phrase and voice from calibration; compare normalized scores on the same 102 synthetic trials. CTC alone: 17/24 hits, 3/78 false accepts. Fusion: 16/24, 2/78. | No overall recall gain; not shipped. |
+| English phoneme checkpoint | Same decoder and replay, alternate pinned MultiBridge encoder. Alternate: 8/24 hits, 10/78 false accepts. Two-encoder fusion: 14/24, 8/78. | Rejected on this corpus. |
+| Rate perturbation | Original clip plus 0.9× and 1.1× resampling, which changes pitch and duration together. | No change in decision counts on the four-phrase corpus. |
+| Wider keyword search | At threshold 0.25 and boost 1.0, increasing active paths from 4 to 12 yielded 13/24 → 19/24 hits and 2/78 → 3/78 false accepts. With 12 paths and boost 1.5 or 2.0: 18/24 and 14/24 hits, 4/78 and 3/78 false accepts, respectively. | Wider search finds viable paths but adds false accepts; boosting did not help overall. |
+| Verify only extra search hits | Preserve default decisions and verify additional wider-search candidates with the phoneme decoder. Development: 13/24 → 18/24 hits at 2/78 false accepts. Separate synthetic voices: 6/12 → 7/12 hits and 1/39 → 2/39 false accepts. | Promising development result did not transfer at the same false-accept count. Not shipped. |
+
+### Local preview engineering checks
+
+These are historical smoke checks, not measurements of human accuracy and not changes to GitHub Pages in the research branch:
+
+- Exact Flite phones originally selected the template matcher. One user-reported Neo attempt missed there and matched on shared-model replay of the same capture. The current experimental local-only phones path uses phoneme CTC instead, and it still misses some clips.
+- With pronunciation blank, preset and custom text use the same shared detector. Replaying synthetic Nova, Neo, Mycroft, Pixel, and Zebra on a fresh worker and after switching phrases produced identical outcomes per clip: Nova and Neo hits, the others misses.
+- Copernicus originally matched 0/3 synthetic voices with the submitted phone sequence. A closer alternate matched 1/3. Combining two variants recovered one synthetic clip but did not fix the reported user miss. A later paired replay found 1/3 hits on each detector, on the same voice.
+- Chromium smoke checks covered save/delete, pronunciation validation, model routing, stop-on-hit, speech-end/Finish handling, waveform cleanup, and local-only processing. Finish previously dropped the worklet's partial tail; one regression check verified that a 640-sample tail was preserved and the mic track ended. Those checks validate the test flow, not acoustic quality.
+
+## How to add an experiment
+
+1. Record the hypothesis, the baseline, and exactly what changes. Pin the model revision, dependencies, decoding settings, and whether scores are from clip replay or continuous audio.
+2. Point to the reproducible command and a manifest or fixture generator. Record prompt, split, voice/session policy, and negative exposure. Keep consented recordings and private paths out of Git.
+3. Freeze the operating point before independent evaluation. Publish hits, misses, false accepts with denominators, and timing when measured. Separate synthetic, human clip, and continuous-stream evidence; include null results and regressions.
+4. State the decision and any known confounds. Commit the record with its harness and tests and push the research branch. Updating this log does not authorize a product merge or deployment.
