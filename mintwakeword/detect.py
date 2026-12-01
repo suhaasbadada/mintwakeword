@@ -64,6 +64,7 @@ class Detector:
         self.best_distance = None
 
     def feed(self, pcm: bytes):
+        """Process one batch at a time without copying the whole input buffer."""
         if self._closed:
             raise ValueError("detector is finished")
         if len(pcm) % 2:

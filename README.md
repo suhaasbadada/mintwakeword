@@ -29,6 +29,8 @@ ffmpeg -i recorded.m4a -ac 1 -ar 16000 -c:a pcm_s16le recorded.wav
 uv run mintwakeword detect hey_nova.wake recorded.wav
 ```
 
+Both replay commands report the recording duration, timestamped wake events, and the best distance (`null` if no candidate was eligible). The best distance can be reported even if there were no wakes.
+
 For live audio, use a system-default microphone with 16 kHz input and grant microphone permission. PortAudio must be available (`libportaudio2` on Debian/Ubuntu).
 
 ```sh
