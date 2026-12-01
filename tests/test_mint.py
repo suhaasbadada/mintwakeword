@@ -173,18 +173,22 @@ class CoreTests(unittest.TestCase):
 
     def test_clip_evaluation_reports_no_hourly_inference(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp)
-            package, positive, negative = (root / p for p in ("test.wake", "pos.wav", "neg.wav"))
-            package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            package, positive, silent, sustained = (
+                root / p for p in ("test.wake", "pos.wav", "silent.wav", "sustained.wav"))
+            wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 0.0)
+            package.write_bytes(wake.encode())
             positive.write_bytes(wav_bytes(9000, fmt))
-            negative.write_bytes(wav_bytes(3200, fmt))
+            silent.write_bytes(wav_bytes(3200, fmt))
+            pcm = b"\x00\x10" * 28000
+            sustained.write_bytes(wav_bytes(len(pcm), fmt, pcm))
             report = json.loads(cli("evaluate", package, "--positive", positive,
-                                    "--negative", negative).stdout)
+                                    "--negative", silent, "--negative", sustained).stdout)
             self.assertEqual(report, {"positive_clips": 1, "missed_positive_clips": 1,
-                                      "false_reject_fraction": 1.0, "negative_clips": 1,
-                                      "false_accept_fraction": 0.0, "false_wakes": 0,
-                                      "negative_hours": 0.1 / 3600, "threshold": 2.5})
+                                      "false_reject_fraction": 1.0, "negative_clips": 2,
+                                      "false_accept_fraction": 0.5, "false_wakes": 2,
+                                      "negative_hours": (0.1 + 1.75) / 3600, "threshold": 0.0})
 
     def test_evaluation_rejects_file_aliases_within_and_across_labels(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
@@ -324,6 +328,38 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(stdout.getvalue(), "")
             self.assertEqual(output.read_bytes(), original)
             self.assertEqual(reference.read_bytes(), original)
+
+    def test_generate_flushes_package_before_reference_truncate_failure(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            output, reference = (Path(temp) / name for name in ("test.wake", "reference.wav"))
+            output.write_bytes(checksummed(WIRE_HEADER + WIRE_META + bytes(240)))
+            reference.write_bytes(b"existing reference")
+            wake = Wake(json.loads(WIRE_META), np.array([[-127, 127, 0, 1] * 3] * 20,
+                                                        dtype=np.int8), 2.5)
+            expected = checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD)
+            real_open = open
+
+            def fail_truncate(_size):
+                self.assertEqual(output.read_bytes(), expected)
+                raise OSError("reference unavailable")
+
+            def open_with_failure(path, *args, **kwargs):
+                handle = real_open(path, *args, **kwargs)
+                if path == reference:
+                    handle.truncate = fail_truncate
+                return handle
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (patch("mintwakeword.cli.compile_phrase", return_value=(wake, np.zeros(3200))),
+                  patch("builtins.open", side_effect=open_with_failure),
+                  redirect_stdout(stdout), redirect_stderr(stderr)):
+                status = main(["generate", "test", "--phones", "t eh s t", "-o", str(output),
+                               "--reference-wav", str(reference)])
+            self.assertEqual(status, 2)
+            self.assertIn("reference unavailable", stderr.getvalue())
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(output.read_bytes(), expected)
+            self.assertEqual(reference.read_bytes(), b"existing reference")
 
     def test_subcommands_reject_abbreviated_options(self):
         with tempfile.TemporaryDirectory() as temp:

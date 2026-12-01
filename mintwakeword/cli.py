@@ -131,8 +131,9 @@ def main(argv=None):
                     if os.path.samestat(os.fstat(package.fileno()), os.fstat(reference.fileno())):
                         raise ValueError(OUTPUT_ALIAS_ERROR)
                     package.truncate(0)
-                    reference.truncate(0)
                     package.write(encoded)
+                    package.flush()
+                    reference.truncate(0)
                     write_wav(reference, pcm)
             else:
                 args.output.write_bytes(encoded)

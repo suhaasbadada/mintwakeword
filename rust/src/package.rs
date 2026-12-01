@@ -2,8 +2,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::audio::{Quantized, DIMS, FRAME, HOP, RATE};
@@ -17,13 +16,14 @@ const MAX_FRAMES: usize = 300;
 const MAX_BYTES: usize = HEADER + MAX_METADATA + MAX_FRAMES * DIMS + DIGEST;
 const MAX_DISTANCE: f64 = 254.0 * 254.0 / 64.0;
 
-#[derive(Deserialize, Serialize)]
+/// The metadata stored in a MintWakeWord v1 package.
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Metadata {
-    phrase: String,
-    locale: String,
-    phones: String,
-    generator: String,
+pub struct Metadata {
+    pub phrase: String,
+    pub locale: String,
+    pub phones: String,
+    pub generator: String,
 }
 
 pub(crate) fn check_threshold(value: f64) -> io::Result<f64> {
@@ -40,7 +40,7 @@ pub(crate) fn check_threshold(value: f64) -> io::Result<f64> {
 /// A validated MintWakeWord v1 package.
 #[derive(Debug)]
 pub struct Wake {
-    metadata: Value,
+    metadata: Metadata,
     pub(crate) template: Vec<Quantized>,
     pub(crate) threshold: f64,
 }
@@ -112,13 +112,13 @@ impl Wake {
             .collect();
         let threshold = check_threshold(f64::from_le_bytes(data[16..24].try_into().unwrap()))?;
         Ok(Self {
-            metadata: json!(metadata),
+            metadata,
             template,
             threshold,
         })
     }
 
-    pub fn metadata(&self) -> &Value {
+    pub fn metadata(&self) -> &Metadata {
         &self.metadata
     }
 
@@ -151,10 +151,11 @@ mod tests {
     fn package_validation() {
         let valid = test_package(20, 2.5, TEST_META);
         let wake = Wake::from_bytes(&valid).unwrap();
-        assert_eq!(
-            wake.metadata(),
-            &serde_json::from_slice::<Value>(TEST_META).unwrap()
-        );
+        let metadata = wake.metadata();
+        assert_eq!(metadata.phrase, "mint");
+        assert_eq!(metadata.locale, "en-US");
+        assert_eq!(metadata.phones, "mint");
+        assert_eq!(metadata.generator, "test");
         assert_eq!(wake.template, vec![[0; 12]; 20]);
         assert_eq!(wake.threshold(), 2.5);
         assert!(Wake::from_bytes(&test_package(300, 1008.0625, TEST_META)).is_ok());

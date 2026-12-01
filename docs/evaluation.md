@@ -4,6 +4,8 @@
 
 The `Hey Nova` example generated a 770-byte package (SHA-256 `2b2a338e460b601b9c9551959ab22a5d9a7101677bd20f22cdbbdd27b703d890`) on Apple Silicon with Homebrew Flite 2.2 `kal16` and NumPy 2.2.6. Its synthesized reference scored 0 at the best alignment. The automated smoke test puts two instances into a longer WAV, reduces the amplitude of one, asserts event timing and silence rejection, and compares output with and without alternate PCM chunk boundaries. This does not measure human recognition.
 
+In separate target-absent playback at the default `Hey Nova` threshold of **2.0**, Python and Rust each emitted **two false wakes on synthesized `Hey Noah` and two on synthesized `Hey Nora`**. This is an observed failure on synthetic audio, not a false-wake rate or a substitute for the planned study with human speakers.
+
 ## Initial human-speech result: no-go at the default threshold
 
 Development-only check using the first 12 files by name from each of `audio/view glass` (target) and `audio/smart mirror` (non-target) in the [Picovoice wake-word benchmark](https://github.com/Picovoice/wake-word-benchmark). Each was converted with `ffmpeg -ac 1 -ar 16000 -c:a pcm_s16le`; none of these recordings are bundled. With `v y uw g l ae s`, `kal16`, and threshold **2.0**, the baseline missed **12/12** target files and triggered on **0/12** non-target files. Target best distances: 2.781–6.108; non-target: 5.010–6.421. This small, clip-based check is not evidence of an always-on false-wakes/hour rate.
