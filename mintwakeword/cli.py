@@ -21,7 +21,7 @@ from .package import Wake
 OUTPUT_ALIAS_ERROR = "package and reference WAV outputs must be distinct files"
 
 
-def _replay(wake, path, threshold, *, seen=None):
+def _replay(wake, path, threshold=None, *, seen=None):
     with open(path, "rb") as wav:
         if seen is not None:
             stat = os.fstat(wav.fileno())
@@ -64,12 +64,12 @@ def _write_pair(output, reference, encoded, pcm):
             handle.truncate()
 
 
-def _listen(wake, threshold):
+def _listen(wake):
     try:
         import sounddevice
     except (ImportError, OSError) as error:
         raise ValueError("microphone mode needs the mic extra and PortAudio") from error
-    detector = Detector(wake, threshold)
+    detector = Detector(wake)
     try:
         with sounddevice.RawInputStream(samplerate=RATE, channels=1,
                                         dtype="int16") as stream:
@@ -97,8 +97,9 @@ def _evaluate(args, wake):
     if not args.positive or not args.negative:
         raise ValueError("evaluate requires at least one --positive and one --negative WAV")
     seen = set()
-    positives = [_replay(wake, path, args.threshold, seen=seen) for path in args.positive]
-    negatives = [_replay(wake, path, args.threshold, seen=seen) for path in args.negative]
+    threshold = wake.threshold if args.threshold is None else args.threshold
+    positives = [_replay(wake, path, threshold, seen=seen) for path in args.positive]
+    negatives = [_replay(wake, path, threshold, seen=seen) for path in args.negative]
     if any(r["duration_s"] <= 0 for r in positives + negatives):
         raise ValueError("evaluation clips must not be empty")
     misses = sum(not r["events"] for r in positives)
@@ -107,7 +108,8 @@ def _evaluate(args, wake):
     return {"positive_clips": len(positives), "missed_positive_clips": misses,
             "false_reject_fraction": misses / len(positives), "negative_clips": len(negatives),
             "false_accept_fraction": false_clips / len(negatives), "false_wakes": wakes,
-            "negative_hours": sum(r["duration_s"] for r in negatives) / 3600}
+            "negative_hours": sum(r["duration_s"] for r in negatives) / 3600,
+            "threshold": threshold}
 
 
 def main(argv=None):
@@ -124,10 +126,8 @@ def main(argv=None):
     detect = commands.add_parser("detect", help="replay a WAV and report timestamped wake events")
     detect.add_argument("package")
     detect.add_argument("wav")
-    detect.add_argument("--threshold", type=float)
     listen = commands.add_parser("listen", help="listen live on a 16 kHz-capable microphone")
     listen.add_argument("package")
-    listen.add_argument("--threshold", type=float)
     evaluate = commands.add_parser("evaluate", help="score labeled positive and negative WAVs")
     evaluate.add_argument("package")
     evaluate.add_argument("--positive", action="append", default=[])
@@ -149,10 +149,12 @@ def main(argv=None):
         else:
             wake = Wake.load(args.package)
             if args.command == "listen":
-                return _listen(wake, args.threshold)
-            report = (_replay(wake, args.wav, args.threshold) if args.command == "detect"
-                      else _evaluate(args, wake))
-            report["threshold"] = wake.threshold if args.threshold is None else args.threshold
+                return _listen(wake)
+            if args.command == "detect":
+                report = _replay(wake, args.wav)
+                report["threshold"] = wake.threshold
+            else:
+                report = _evaluate(args, wake)
         print(json.dumps(report, indent=2, allow_nan=False))
         return 0
     except (OSError, ValueError, SubprocessError) as error:

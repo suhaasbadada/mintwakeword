@@ -38,7 +38,7 @@ uv sync --locked --extra mic
 uv run --no-sync mintwakeword listen hey_nova.wake
 ```
 
-Listen mode emits a JSON line per wake and stops on overflow instead of silently dropping audio. Detection distance is **lower-is-better**, not a probability. The Python `detect`, `listen`, and `evaluate` commands accept `--threshold` to override the package's maximum accepted distance for that run; the Rust replay command uses the stored value. Higher thresholds increase sensitivity and can increase false wakes. `generate` stores `2.0` by default, a smoke-test setting rather than a recommended operating point for human speech.
+Listen mode emits a JSON line per wake and stops on overflow instead of silently dropping audio. Detection distance is **lower-is-better**, not a probability. Python `detect` and `listen` and Rust replay use the package's stored threshold. Use `evaluate --threshold` to try another threshold without changing the package, or `generate --threshold` to store a different threshold. Higher thresholds increase sensitivity and can increase false wakes. `generate` stores `2.0` by default, a smoke-test setting rather than a recommended operating point for human speech.
 
 ## Build and integrate
 

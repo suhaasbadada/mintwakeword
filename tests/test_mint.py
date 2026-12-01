@@ -216,6 +216,34 @@ class CoreTests(unittest.TestCase):
                                       "false_accept_fraction": 0.5, "false_wakes": 2,
                                       "negative_hours": (0.1 + 1.75) / 3600, "threshold": 0.0})
 
+    def test_wav_replay_uses_stored_threshold(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        pcm = b"\x00\x10" * 3200
+        template = bytes([16]) * 240
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            recording, silence = root / "constant.wav", root / "silent.wav"
+            recording.write_bytes(wav_bytes(len(pcm), fmt, pcm))
+            silence.write_bytes(wav_bytes(len(pcm), fmt))
+            for threshold, wakes in ((3.0, 0), (5.0, 1)):
+                with self.subTest(threshold=threshold):
+                    package = root / f"{threshold}.wake"
+                    header = WIRE_HEADER[:16] + struct.pack("<d", threshold)
+                    package.write_bytes(checksummed(header + WIRE_META + template))
+                    python = json.loads(cli("detect", package, recording).stdout)
+                    self.assertEqual(python["threshold"], threshold)
+                    self.assertEqual(python["best_distance"], 4.0)
+                    self.assertEqual([event["distance"] for event in python["events"]], [4.0] * wakes)
+                    if rust := os.environ.get("MINTWAKEWORD_RUST_BIN"):
+                        native = subprocess.run([rust, str(package), str(recording)], capture_output=True,
+                                                text=True, check=True)
+                        report = json.loads(native.stdout)
+                        self.assertEqual(report["best_distance"], 4.0)
+                        self.assertEqual([event["distance"] for event in report["events"]], [4.0] * wakes)
+            override = json.loads(cli("evaluate", root / "3.0.wake", "--positive", recording,
+                                      "--negative", silence, "--threshold", "5").stdout)
+            self.assertEqual((override["threshold"], override["missed_positive_clips"]), (5.0, 0))
+
     def test_evaluation_rejects_file_aliases_within_and_across_labels(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
         with tempfile.TemporaryDirectory() as temp:
@@ -504,14 +532,21 @@ class CoreTests(unittest.TestCase):
             package, wav = Path(temp) / "test.wake", Path(temp) / "test.wav"
             for args in (("generate", "test", "--phones", "t eh s t", "-o", package,
                           "--reference-w", wav),
-                         ("detect", package, wav, "--thresh", "2.5"),
-                         ("listen", package, "--thresh", "2.5"),
+                         ("evaluate", package, "--thresh", "2.5"),
                          ("evaluate", package, "--pos", wav)):
                 with self.subTest(command=args[0]):
                     result = cli(*args, check=False)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn(f"unrecognized arguments: {args[-2]}", result.stderr)
                     self.assertFalse(result.stdout)
+
+    def test_demo_commands_reject_threshold_overrides(self):
+        for args in (("detect", "test.wake", "test.wav"), ("listen", "test.wake")):
+            with self.subTest(command=args[0]):
+                result = cli(*args, "--threshold", "2.5", check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unrecognized arguments: --threshold 2.5", result.stderr)
+                self.assertFalse(result.stdout)
 
     def test_listen_escapes_package_phrase_in_banner(self):
         with tempfile.TemporaryDirectory() as temp:
