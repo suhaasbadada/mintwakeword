@@ -6,7 +6,7 @@ mod package;
 mod wav;
 
 pub use detector::{Detector, Event};
-pub use package::{Metadata, Wake};
+pub use package::Wake;
 pub use wav::{scan_wav, Scan};
 
 fn invalid_data(message: &str) -> std::io::Error {

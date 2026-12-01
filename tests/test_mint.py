@@ -304,8 +304,8 @@ class CoreTests(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertIn("distinct files", stderr.getvalue())
                 self.assertEqual(stdout.getvalue(), "")
-                if output.exists():
-                    self.assertEqual(output.read_bytes(), b"")
+                self.assertFalse(output.exists())
+                self.assertFalse(reference.exists())
 
     def test_generate_rejects_hardlink_created_during_compilation(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
@@ -329,37 +329,51 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), original)
             self.assertEqual(reference.read_bytes(), original)
 
-    def test_generate_flushes_package_before_reference_truncate_failure(self):
-        with tempfile.TemporaryDirectory(dir=".") as temp:
-            output, reference = (Path(temp) / name for name in ("test.wake", "reference.wav"))
-            output.write_bytes(checksummed(WIRE_HEADER + WIRE_META + bytes(240)))
-            reference.write_bytes(b"existing reference")
-            wake = Wake(json.loads(WIRE_META), np.array([[-127, 127, 0, 1] * 3] * 20,
-                                                        dtype=np.int8), 2.5)
-            expected = checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD)
-            real_open = open
+    def test_generate_preserves_outputs_on_partial_write(self):
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+        real_open = open
+        for paired, failing_name in ((False, "test.wake"), (True, "test.wake"),
+                                     (True, "reference.wav")):
+            for had_outputs in (False, True):
+                with (self.subTest(paired=paired, failure=failing_name, existing=had_outputs),
+                      tempfile.TemporaryDirectory(dir=".") as temp):
+                    root = Path(temp)
+                    output, reference = root / "test.wake", root / "reference.wav"
+                    originals = {output: b"old package"}
+                    args = ["generate", "test", "--phones", "t eh s t", "-o", str(output)]
+                    if paired:
+                        originals[reference] = b"old reference"
+                        args += ["--reference-wav", str(reference)]
+                    if had_outputs:
+                        for path, data in originals.items():
+                            path.write_bytes(data)
 
-            def fail_truncate(_size):
-                self.assertEqual(output.read_bytes(), expected)
-                raise OSError("reference unavailable")
+                    def open_with_failure(path, mode, *args, **kwargs):
+                        handle = real_open(path, mode, *args, **kwargs)
+                        if mode == "wb" and Path(path).name == failing_name:
+                            write = handle.write
 
-            def open_with_failure(path, *args, **kwargs):
-                handle = real_open(path, *args, **kwargs)
-                if path == reference:
-                    handle.truncate = fail_truncate
-                return handle
+                            def partial_write(data):
+                                write(data[:1])
+                                raise OSError("injected write failure")
 
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with (patch("mintwakeword.cli.compile_phrase", return_value=(wake, np.zeros(3200))),
-                  patch("builtins.open", side_effect=open_with_failure),
-                  redirect_stdout(stdout), redirect_stderr(stderr)):
-                status = main(["generate", "test", "--phones", "t eh s t", "-o", str(output),
-                               "--reference-wav", str(reference)])
-            self.assertEqual(status, 2)
-            self.assertIn("reference unavailable", stderr.getvalue())
-            self.assertEqual(stdout.getvalue(), "")
-            self.assertEqual(output.read_bytes(), expected)
-            self.assertEqual(reference.read_bytes(), b"existing reference")
+                            handle.write = partial_write
+                        return handle
+
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with (patch("mintwakeword.cli.compile_phrase",
+                                return_value=(wake, np.zeros(3200, dtype=np.int16))),
+                          patch("builtins.open", side_effect=open_with_failure),
+                          patch("io.open", side_effect=open_with_failure),
+                          redirect_stdout(stdout), redirect_stderr(stderr)):
+                        status = main(args)
+                    self.assertEqual(status, 2)
+                    self.assertIn("injected write failure", stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertEqual(set(root.iterdir()), set(originals) if had_outputs else set())
+                    if had_outputs:
+                        for path, data in originals.items():
+                            self.assertEqual(path.read_bytes(), data)
 
     def test_subcommands_reject_abbreviated_options(self):
         with tempfile.TemporaryDirectory() as temp:

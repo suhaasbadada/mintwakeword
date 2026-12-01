@@ -16,14 +16,15 @@ const MAX_FRAMES: usize = 300;
 const MAX_BYTES: usize = HEADER + MAX_METADATA + MAX_FRAMES * DIMS + DIGEST;
 const MAX_DISTANCE: f64 = 254.0 * 254.0 / 64.0;
 
-/// The metadata stored in a MintWakeWord v1 package.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Metadata {
-    pub phrase: String,
-    pub locale: String,
-    pub phones: String,
-    pub generator: String,
+struct Metadata {
+    phrase: String,
+    locale: String,
+    #[serde(rename = "phones")]
+    _phones: String,
+    #[serde(rename = "generator")]
+    _generator: String,
 }
 
 pub(crate) fn check_threshold(value: f64) -> io::Result<f64> {
@@ -40,7 +41,6 @@ pub(crate) fn check_threshold(value: f64) -> io::Result<f64> {
 /// A validated MintWakeWord v1 package.
 #[derive(Debug)]
 pub struct Wake {
-    metadata: Metadata,
     pub(crate) template: Vec<Quantized>,
     pub(crate) threshold: f64,
 }
@@ -112,14 +112,9 @@ impl Wake {
             .collect();
         let threshold = check_threshold(f64::from_le_bytes(data[16..24].try_into().unwrap()))?;
         Ok(Self {
-            metadata,
             template,
             threshold,
         })
-    }
-
-    pub fn metadata(&self) -> &Metadata {
-        &self.metadata
     }
 
     pub fn threshold(&self) -> f64 {
@@ -151,11 +146,6 @@ mod tests {
     fn package_validation() {
         let valid = test_package(20, 2.5, TEST_META);
         let wake = Wake::from_bytes(&valid).unwrap();
-        let metadata = wake.metadata();
-        assert_eq!(metadata.phrase, "mint");
-        assert_eq!(metadata.locale, "en-US");
-        assert_eq!(metadata.phones, "mint");
-        assert_eq!(metadata.generator, "test");
         assert_eq!(wake.template, vec![[0; 12]; 20]);
         assert_eq!(wake.threshold(), 2.5);
         assert!(Wake::from_bytes(&test_package(300, 1008.0625, TEST_META)).is_ok());

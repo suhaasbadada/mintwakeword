@@ -4,11 +4,14 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 import sys
+from contextlib import ExitStack
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 from subprocess import SubprocessError
+from tempfile import TemporaryDirectory
 
 from .audio import RATE, write_wav
 from .detect import Detector, scan_wav_stream
@@ -32,21 +35,64 @@ def _replay(wake, path, threshold, *, seen=None):
             "events": [asdict(event) for event in events]}
 
 
-def _file_identity(path):
+def _resolve_output(path):
     try:
-        path = path.resolve()
+        return path.resolve()
     except RuntimeError as error:
         raise ValueError(f"cannot resolve path {str(path)!r}: symbolic link loop") from error
+
+
+def _file_identity(path):
+    path = _resolve_output(path)
     try:
-        stat = path.stat()
+        info = path.stat()
     except FileNotFoundError:
         return path
-    return stat.st_dev, stat.st_ino
+    return info.st_dev, info.st_ino
 
 
-def _open_without_truncation(path, flags):
-    # Compare the open outputs before truncating: distinct paths can alias.
-    return os.open(path, flags & ~os.O_TRUNC)
+def _check_output_pair(output, reference):
+    first, second = _file_identity(output), _file_identity(reference)
+    if first == second:
+        raise ValueError(OUTPUT_ALIAS_ERROR)
+    if isinstance(first, Path) and isinstance(second, Path):
+        output.touch(exist_ok=False)
+        try:
+            if reference.exists():
+                raise ValueError(OUTPUT_ALIAS_ERROR)
+        finally:
+            output.unlink()
+
+
+def _write_outputs(output, reference, encoded, pcm):
+    destinations = [_resolve_output(output)]
+    if reference is not None:
+        destinations.append(_resolve_output(reference))
+
+    with ExitStack() as stack:
+        staged = []
+        for index, destination in enumerate(destinations):
+            try:
+                mode = destination.stat().st_mode
+            except FileNotFoundError:
+                mode = None
+            if mode is not None and not stat.S_ISREG(mode):
+                raise ValueError(f"output must be a regular file: {str(destination)!r}")
+            directory = stack.enter_context(TemporaryDirectory(dir=destination.parent))
+            path = Path(directory) / destination.name
+            with open(path, "wb") as handle:
+                if index == 0:
+                    handle.write(encoded)
+                else:
+                    write_wav(handle, pcm)
+            if mode is not None:
+                path.chmod(mode & 0o777)
+            staged.append(path)
+
+        if reference is not None:
+            _check_output_pair(*destinations)
+        for path, destination in zip(staged, destinations, strict=True):
+            path.replace(destination)
 
 
 def _listen(wake, threshold):
@@ -125,18 +171,7 @@ def main(argv=None):
                 raise ValueError(OUTPUT_ALIAS_ERROR)
             wake, pcm = compile_phrase(args.phrase, args.phones, args.threshold, args.voice)
             encoded = wake.encode()
-            if args.reference_wav:
-                with (open(args.output, "wb", opener=_open_without_truncation) as package,
-                      open(args.reference_wav, "wb", opener=_open_without_truncation) as reference):
-                    if os.path.samestat(os.fstat(package.fileno()), os.fstat(reference.fileno())):
-                        raise ValueError(OUTPUT_ALIAS_ERROR)
-                    package.truncate(0)
-                    package.write(encoded)
-                    package.flush()
-                    reference.truncate(0)
-                    write_wav(reference, pcm)
-            else:
-                args.output.write_bytes(encoded)
+            _write_outputs(args.output, args.reference_wav, encoded, pcm)
             report = {"size_bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}
         else:
             wake = Wake.load(args.package)

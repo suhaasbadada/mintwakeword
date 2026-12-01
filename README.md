@@ -18,7 +18,7 @@ uv run mintwakeword detect hey_nova.wake reference.wav
 cargo run --locked --release --manifest-path rust/Cargo.toml -- hey_nova.wake reference.wav
 ```
 
-Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. If you request `--reference-wav`, give it a different file from the package output; existing files at those paths are overwritten. See the [evaluation notes](docs/evaluation.md) for the example's size and the tuned pilot setup.
+Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. If you request `--reference-wav`, give it a different file from the package output. Generation writes all requested content before replacing existing files. The replacements are separate, so an interruption or a failure during replacement can still leave an unmatched pair. See the [evaluation notes](docs/evaluation.md) for the example's size and the tuned pilot setup.
 
 To try your own recording, convert it to classic mono, 16 kHz PCM16 WAV (not WAV extensible), then pass it to `detect`:
 
