@@ -9,6 +9,41 @@ from mintwakeword.benchmark import match, run, upper_95
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_pilot_requires_close_rivals_and_embedded_commands(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "pilot.json"
+            rows = []
+            for i, spoken in enumerate(("Hey Nova", "Hey Nova turn on the lights",
+                                        "Hey Noah", "Hey Nora", "Hey Nola",
+                                        "Hey Noah turn on the lights")):
+                name = f"clip-{i}.wav"
+                with wave.open(str(root / name), "wb") as wav:
+                    wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                    wav.writeframes(bytes([i, 0]) * 32000)
+                rows.append(dict(wav=name, split="test", speaker="p1", spoken=spoken,
+                                 kind="positive" if i < 2 else "near_miss",
+                                 ends_s=[1.0] if i < 2 else []))
+
+            def evaluate():
+                manifest.write_text(json.dumps(rows))
+                return run(manifest, "test", lambda path: (2, [1.1] if path.name in
+                           {"clip-0.wav", "clip-1.wav", "clip-2.wav"} else []),
+                           pilot_target="HEY NOVA")
+
+            report = evaluate()
+            self.assertEqual(report["pilot_target"], "hey nova")
+            self.assertEqual(report["overall"]["misses"], 0)
+            self.assertEqual(report["by_prompt"]["hey noah"]["near_miss_false_accepts"], 1)
+            self.assertEqual(report["by_prompt"]["hey noah turn on the lights"]["near_miss_false_accepts"], 0)
+            embedded = rows.pop()
+            with self.assertRaisesRegex(ValueError, "missing pilot near_miss prompts: hey noah turn on the lights"):
+                evaluate()
+            rows.append(embedded)
+            rows[2]["spoken"] = "Smart Mirror"
+            with self.assertRaisesRegex(ValueError, "pilot near_miss rows require a listed spoken prompt"):
+                evaluate()
+
     def test_matching_does_not_reuse_events_or_annotations(self):
         delays = match([1, 2, 5], [0.5, 1.1, 1.2, 2.25, 6.25], 0.125, 1.0)
         self.assertEqual(len(delays), 2)

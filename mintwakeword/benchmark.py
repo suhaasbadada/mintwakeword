@@ -12,6 +12,18 @@ from .detect import scan_wav_stream
 from .package import MAX_BYTES, Wake
 
 
+PILOT_RIVALS = {
+    "hey nova": ("hey noah", "hey nora", "hey nola"),
+    "hey luna": ("hey luma", "hey luca", "hey lulu"),
+    "hey max": ("hey mac", "hey matt", "hey maps"),
+}
+PILOT_COMMAND = "turn on the lights"
+
+
+def _prompt(text):
+    return " ".join(text.casefold().rstrip(".!?").split())
+
+
 def match(ends, emissions, early, late):
     """Match the earliest available annotation to each event, at most once."""
     remaining = deque(ends)
@@ -92,7 +104,8 @@ def _manifest(path):
                     or any(type(t) not in (int, float) or not 0 < t <= seconds for t in ends)
                     or any(a >= b for a, b in zip(ends, ends[1:]))):
                 raise ValueError("positive ends_s must be strictly increasing times inside the recording; negatives have none")
-            yield recording, split, kind, accent, ends
+            spoken = _prompt(_text(row, "spoken")) if "spoken" in row else None
+            yield recording, split, kind, accent, ends, spoken
         except (OSError, ValueError) as exc:
             raise ValueError(f"manifest row {index}: {exc}") from exc
 
@@ -125,23 +138,47 @@ def _summary(rows):
                 false_wakes_per_hour_upper_95=upper_95(false_wakes, hours))
 
 
-def run(manifest, split, replay, *, early=0.2, late=1.0):
+def _pilot_coverage(rows, target):
+    target = _prompt(target)
+    if target not in PILOT_RIVALS:
+        raise ValueError(f"pilot phrase must be one of: {', '.join(PILOT_RIVALS)}")
+    rivals = PILOT_RIVALS[target]
+    positives = {target, f"{target} {PILOT_COMMAND}"}
+    negatives = {*rivals, f"{rivals[0]} {PILOT_COMMAND}"}
+    for kind, expected in (("positive", positives), ("near_miss", negatives)):
+        prompts = {spoken for _, _, label, _, _, spoken in rows if label == kind}
+        if prompts - expected:
+            raise ValueError(f"pilot {kind} rows require a listed spoken prompt")
+        if missing := expected - prompts:
+            raise ValueError(f"missing pilot {kind} prompts: {', '.join(sorted(missing))}")
+    return target
+
+
+def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None):
     """Replay one split using a callback returning (duration, emitted times)."""
     if split not in ("dev", "test") or not all(math.isfinite(t) and t >= 0 for t in (early, late)):
         raise ValueError("invalid split or matching window")
-    rows, groups = [], defaultdict(list)
-    for recording, label, kind, accent, ends in list(_manifest(Path(manifest))):
-        if label != split:
-            continue
+    inputs = [row for row in _manifest(Path(manifest)) if row[1] == split]
+    if not inputs:
+        raise ValueError(f"no recordings for split {split!r}")
+    if pilot_target is not None:
+        pilot_target = _pilot_coverage(inputs, pilot_target)
+    rows, groups, prompts = [], defaultdict(list), defaultdict(list)
+    for recording, _, kind, accent, ends, spoken in inputs:
         duration, emissions = replay(recording)
         events = list(emissions)
         row = (kind, duration, ends, events, match(ends, events, early, late))
         rows.append(row)
         groups[accent].append(row)
-    if not rows:
-        raise ValueError(f"no recordings for split {split!r}")
-    return dict(split=split, early_s=early, late_s=late, overall=_summary(rows),
-                by_accent={name: _summary(group) for name, group in groups.items()})
+        if spoken is not None:
+            prompts[spoken].append(row)
+    report = dict(split=split, early_s=early, late_s=late, overall=_summary(rows),
+                  by_accent={name: _summary(group) for name, group in groups.items()})
+    if prompts:
+        report["by_prompt"] = {name: _summary(group) for name, group in prompts.items()}
+    if pilot_target is not None:
+        report["pilot_target"] = pilot_target
+    return report
 
 
 def main():
@@ -149,6 +186,7 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--split", required=True, choices=("dev", "test"))
+    parser.add_argument("--pilot", action="store_true", help="require pilot prompts for the package's phrase")
     args = parser.parse_args()
     try:
         with args.package.open("rb") as package:
@@ -160,7 +198,8 @@ def main():
                 duration, _, events = scan_wav_stream(wake, wav)
             return duration, (event.emitted_s for event in events)
 
-        report = run(args.manifest, args.split, replay)
+        pilot_target = _text(wake.metadata, "phrase") if args.pilot else None
+        report = run(args.manifest, args.split, replay, pilot_target=pilot_target)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"benchmark: {exc}\n")
     report.update(package_sha256=hashlib.sha256(package_bytes).hexdigest(), threshold=wake.threshold)
