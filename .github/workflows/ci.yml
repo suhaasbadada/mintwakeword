@@ -1,0 +1,19 @@
+name: Test
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y flite
+      - run: python -m pip install .
+      - run: cargo fmt --manifest-path rust/Cargo.toml --check
+      - run: cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path rust/Cargo.toml
+      - run: cargo build --locked --release --manifest-path rust/Cargo.toml
+      - run: MINTWAKEWORD_RUST_BIN="$PWD/rust/target/release/mintwakeword" python -W error -m unittest discover -s tests -v
