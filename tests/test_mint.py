@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -134,6 +135,17 @@ class CoreTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     scan_wav(wake, path)
 
+    def test_wav_writer_emits_little_endian_pcm16(self):
+        pcm = np.array([256, -2, 32767, -32768], dtype="<i2")
+        expected = b"data\x08\0\0\0" + bytes.fromhex("0001 feff ff7f 0080")
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            path = Path(temp) / "reference.wav"
+            write_wav(path, pcm)
+            stream = io.BytesIO()
+            write_wav(stream, pcm)
+            for data in (path.read_bytes(), stream.getvalue()):
+                self.assertEqual(data[36:], expected)
+
     def test_clip_evaluation_reports_no_hourly_inference(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
         with tempfile.TemporaryDirectory() as temp:
@@ -215,6 +227,28 @@ class CoreTests(unittest.TestCase):
                 if output.exists():
                     self.assertEqual(output.read_bytes(), b"")
 
+    def test_generate_rejects_hardlink_created_during_compilation(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            output, reference = (Path(temp) / name for name in ("test.wake", "reference.wav"))
+            original = b"keep me"
+            output.write_bytes(original)
+            wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+
+            def compile_with_alias(*args):
+                reference.hardlink_to(output)
+                return wake, np.zeros(3200, dtype=np.int16)
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (patch("mintwakeword.cli.compile_phrase", side_effect=compile_with_alias),
+                  redirect_stdout(stdout), redirect_stderr(stderr)):
+                status = main(["generate", "test", "--phones", "t eh s t", "-o", str(output),
+                               "--reference-wav", str(reference)])
+            self.assertEqual(status, 2)
+            self.assertIn("distinct files", stderr.getvalue())
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(output.read_bytes(), original)
+            self.assertEqual(reference.read_bytes(), original)
+
     def test_subcommands_reject_abbreviated_options(self):
         with tempfile.TemporaryDirectory() as temp:
             package, wav = Path(temp) / "test.wake", Path(temp) / "test.wav"
@@ -289,9 +323,8 @@ class EndToEnd(unittest.TestCase):
             self.assertLess(report["size_bytes"], 4096)
 
             # PCM16 WAV written by the generator is decoded with the standard library.
-            import wave
             with wave.open(str(demo), "rb") as wav:
-                phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+                phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
             self.assertEqual(demo.stat().st_size, 44 + phrase.nbytes)
             pcm = np.concatenate((np.zeros(RATE, dtype=np.int16), phrase // 2,
                                   np.zeros(2*RATE, dtype=np.int16), phrase,

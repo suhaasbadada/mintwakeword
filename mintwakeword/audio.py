@@ -90,4 +90,4 @@ def write_wav(destination, pcm):
         destination = os.fspath(destination)
     with wave.open(destination, "wb") as wav:
         wav.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-        wav.writeframes(np.asarray(pcm, dtype="<i2").tobytes())
+        wav.writeframes(np.asarray(pcm, dtype=np.int16).tobytes())
