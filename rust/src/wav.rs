@@ -161,7 +161,10 @@ mod tests {
         missing_partial[50..54].copy_from_slice(&9001u32.to_le_bytes());
         for bytes in [&odd[..], &missing_partial[..]] {
             let error = scan_reader(&wake, Cursor::new(bytes), None).unwrap_err();
-            assert_eq!(error.to_string(), "WAV data must contain whole 16-bit samples");
+            assert_eq!(
+                error.to_string(),
+                "WAV data must contain whole 16-bit samples"
+            );
         }
     }
 }
