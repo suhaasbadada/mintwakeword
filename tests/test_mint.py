@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import io
 import json
@@ -222,7 +223,7 @@ class CoreTests(unittest.TestCase):
                     alias.symlink_to(spare.name)
 
                     def open_with_alias(path, *args, **kwargs):
-                        if path == alias:
+                        if os.fspath(path) == str(alias):
                             alias.unlink()
                             alias.symlink_to(original.name)
                         return real_open(path, *args, **kwargs)
@@ -236,6 +237,35 @@ class CoreTests(unittest.TestCase):
                     self.assertIn("distinct file", stderr.getvalue())
                     self.assertEqual(stdout.getvalue(), "")
                     alias.unlink()
+
+    def test_cli_read_paths_preserve_trailing_slashes(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            package, positive, negative = (root / name for name in ("test.wake", "pos.wav", "neg.wav"))
+            package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            for clip in (positive, negative):
+                clip.write_bytes(wav_bytes(9000, fmt))
+            audio = SimpleNamespace(RawInputStream=MagicMock(side_effect=OSError("unexpected microphone open")),
+                                    PortAudioError=OSError)
+            for args, bad_index in (
+                (("detect", package, positive), 1),
+                (("detect", package, positive), 2),
+                (("listen", package), 1),
+                (("evaluate", package, "--positive", positive, "--negative", negative), 1),
+                (("evaluate", package, "--positive", positive, "--negative", negative), 3),
+                (("evaluate", package, "--positive", positive, "--negative", negative), 5),
+            ):
+                argv = list(map(str, args))
+                argv[bad_index] += "/"
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (self.subTest(argv=argv), patch.dict(sys.modules, sounddevice=audio),
+                      redirect_stdout(stdout), redirect_stderr(stderr)):
+                    self.assertEqual(main(argv), 2)
+                    self.assertIn(os.strerror(errno.ENOTDIR), stderr.getvalue())
+                    self.assertIn(repr(argv[bad_index]), stderr.getvalue())
+                    self.assertFalse(stdout.getvalue())
+            audio.RawInputStream.assert_not_called()
 
     def test_cli_reports_symlink_loops_as_file_errors(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
@@ -508,9 +538,11 @@ class EndToEnd(unittest.TestCase):
             options = ("generate", "Hey Nova", "--phones", "hh ey n ow v ax")
             report = json.loads(cli(*options, "-o", one, "--reference-wav", demo).stdout)
             cli(*options, "-o", two)
-            self.assertEqual(one.read_bytes(), two.read_bytes())
-            self.assertEqual(report["sha256"], hashlib.sha256(one.read_bytes()).hexdigest())
-            self.assertLess(report["size_bytes"], 4096)
+            package_bytes = one.read_bytes()
+            self.assertEqual(package_bytes, two.read_bytes())
+            self.assertEqual(report["sha256"], hashlib.sha256(package_bytes).hexdigest())
+            self.assertEqual(report["size_bytes"], len(package_bytes))
+            self.assertLess(len(package_bytes), 4096)
 
             # PCM16 WAV written by the generator is decoded with the standard library.
             with wave.open(str(demo), "rb") as wav:

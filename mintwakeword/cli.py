@@ -10,7 +10,6 @@ from contextlib import ExitStack
 from dataclasses import asdict
 from functools import partial
 from io import BytesIO
-from pathlib import Path
 from subprocess import SubprocessError
 
 from .audio import RATE, write_wav
@@ -123,16 +122,16 @@ def main(argv=None):
     generate.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     generate.add_argument("--voice", choices=VOICES, default=VOICE)
     detect = commands.add_parser("detect", help="replay a WAV and report timestamped wake events")
-    detect.add_argument("package", type=Path)
-    detect.add_argument("wav", type=Path)
+    detect.add_argument("package")
+    detect.add_argument("wav")
     detect.add_argument("--threshold", type=float)
     listen = commands.add_parser("listen", help="listen live on a 16 kHz-capable microphone")
-    listen.add_argument("package", type=Path)
+    listen.add_argument("package")
     listen.add_argument("--threshold", type=float)
     evaluate = commands.add_parser("evaluate", help="score labeled positive and negative WAVs")
-    evaluate.add_argument("package", type=Path)
-    evaluate.add_argument("--positive", type=Path, action="append", default=[])
-    evaluate.add_argument("--negative", type=Path, action="append", default=[])
+    evaluate.add_argument("package")
+    evaluate.add_argument("--positive", action="append", default=[])
+    evaluate.add_argument("--negative", action="append", default=[])
     evaluate.add_argument("--threshold", type=float)
     args = parser.parse_args(argv)
     try:
