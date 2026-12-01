@@ -9,9 +9,9 @@ import sys
 from contextlib import ExitStack
 from dataclasses import asdict
 from functools import partial
+from io import BytesIO
 from pathlib import Path
 from subprocess import SubprocessError
-from tempfile import TemporaryDirectory
 
 from .audio import RATE, write_wav
 from .detect import Detector, scan_wav_stream
@@ -35,49 +35,15 @@ def _replay(wake, path, threshold, *, seen=None):
             "events": [asdict(event) for event in events]}
 
 
-def _resolve_output(path):
-    try:
-        return path.resolve()
-    except RuntimeError as error:
-        raise ValueError(f"cannot resolve path {str(path)!r}: symbolic link loop") from error
-
-
-def _file_identity(path):
-    path = _resolve_output(path)
-    try:
-        info = path.stat()
-    except FileNotFoundError:
-        return path
-    return info.st_dev, info.st_ino
-
-
-def _check_output_pair(output, reference):
-    first, second = _file_identity(output), _file_identity(reference)
-    if first == second:
-        raise ValueError(OUTPUT_ALIAS_ERROR)
-    if isinstance(first, Path) and isinstance(second, Path):
-        output.touch(exist_ok=False)
-        try:
-            if reference.exists():
-                raise ValueError(OUTPUT_ALIAS_ERROR)
-        finally:
-            output.unlink()
-
-
 def _open_existing_output(path, flags):
     return os.open(path, (flags & ~(os.O_TRUNC | os.O_CREAT)) | os.O_NONBLOCK)
 
 
 def _write_pair(output, reference, encoded, pcm):
-    with TemporaryDirectory() as directory:
-        package_stage = Path(directory) / "package.wake"
-        reference_stage = Path(directory) / "reference.wav"
-        package_stage.write_bytes(encoded)
-        write_wav(reference_stage, pcm)
-        payloads = (package_stage.read_bytes(), reference_stage.read_bytes())
+    with BytesIO() as wav:
+        write_wav(wav, pcm)
+        payloads = (encoded, wav.getvalue())
 
-    output, reference = _resolve_output(output), _resolve_output(reference)
-    _check_output_pair(output, reference)
     with ExitStack() as stack:
         handles = {}
         for path in (output, reference):
@@ -86,7 +52,7 @@ def _write_pair(output, reference, encoded, pcm):
             except FileNotFoundError:
                 continue
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise ValueError(f"output must be a regular file: {str(path)!r}")
+                raise ValueError(f"output must be a regular file: {path!r}")
             handles[path] = handle
         for path in (output, reference):
             if path not in handles:
@@ -152,8 +118,8 @@ def main(argv=None):
     generate = commands.add_parser("generate", help="synthesize explicit phones and compile a .wake file")
     generate.add_argument("phrase")
     generate.add_argument("--phones", required=True)
-    generate.add_argument("-o", dest="output", required=True, type=Path)
-    generate.add_argument("--reference-wav", type=Path)
+    generate.add_argument("-o", dest="output", required=True)
+    generate.add_argument("--reference-wav")
     generate.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     generate.add_argument("--voice", choices=VOICES, default=VOICE)
     detect = commands.add_parser("detect", help="replay a WAV and report timestamped wake events")
@@ -171,12 +137,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "generate":
-            if args.reference_wav and _file_identity(args.output) == _file_identity(args.reference_wav):
+            if args.output == args.reference_wav:
                 raise ValueError(OUTPUT_ALIAS_ERROR)
             wake, pcm = compile_phrase(args.phrase, args.phones, args.threshold, args.voice)
             encoded = wake.encode()
             if args.reference_wav is None:
-                args.output.write_bytes(encoded)
+                with open(args.output, "wb") as output:
+                    output.write(encoded)
             else:
                 _write_pair(args.output, args.reference_wav, encoded, pcm)
             report = {"size_bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}

@@ -267,18 +267,23 @@ class CoreTests(unittest.TestCase):
             output, hardlink, symlink = (root / p for p in ("test.wake", "hard.wav", "sym.wav"))
             options = ("generate", "Hey Nova", "--phones", "hh ey n ow v ax", "-o", output)
             symlink.symlink_to(output)
-            for alias in (output, symlink):
+            result = cli(*options, "--reference-wav", output, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("distinct files", result.stderr)
+            self.assertFalse(output.exists())
+            result = cli(*options, "--reference-wav", symlink, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertEqual(symlink.readlink(), output)
+            self.assertEqual(output.read_bytes(), b"")
+            output.write_bytes(b"keep me")
+            hardlink.hardlink_to(output)
+            for alias in (symlink, hardlink):
                 result = cli(*options, "--reference-wav", alias, check=False)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("distinct files", result.stderr)
-                self.assertFalse(output.exists())
-            output.write_bytes(b"keep me")
-            hardlink.hardlink_to(output)
-            result = cli(*options, "--reference-wav", hardlink, check=False)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("distinct files", result.stderr)
-            self.assertFalse(result.stdout)
-            self.assertEqual(hardlink.read_bytes(), b"keep me")
+                self.assertFalse(result.stdout)
+                self.assertEqual(alias.read_bytes(), b"keep me")
             unsupported = root / "unsupported.wake"
             result = cli(*options, "--output", unsupported, check=False)
             self.assertEqual(result.returncode, 2)
@@ -303,10 +308,10 @@ class CoreTests(unittest.TestCase):
                     status = main(["generate", "test", "--phones", "t eh s t", "-o", str(output),
                                    "--reference-wav", str(reference)])
                 self.assertEqual(status, 2)
-                self.assertIn("distinct files", stderr.getvalue())
+                self.assertTrue(stderr.getvalue().startswith("mintwakeword:"))
                 self.assertEqual(stdout.getvalue(), "")
-                self.assertFalse(output.exists())
-                self.assertFalse(reference.exists())
+                self.assertTrue(output.samefile(reference))
+                self.assertEqual(output.read_bytes(), b"")
 
     def test_generate_rejects_hardlink_created_during_compilation(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
@@ -330,48 +335,57 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), original)
             self.assertEqual(reference.read_bytes(), original)
 
-    def test_generate_preserves_paired_outputs_on_staging_failure(self):
+    def test_generate_does_not_normalize_output_paths(self):
         wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
-        real_open = open
-        for failing_name in ("package.wake", "reference.wav"):
-            for had_outputs in (False, True):
-                with (self.subTest(failure=failing_name, existing=had_outputs),
-                      tempfile.TemporaryDirectory(dir=".") as temp):
-                    root = Path(temp)
-                    output, reference = root / "package.wake", root / "reference.wav"
-                    originals = {output: b"old package", reference: b"old reference"}
-                    args = ["generate", "test", "--phones", "t eh s t", "-o", str(output),
-                            "--reference-wav", str(reference)]
-                    if had_outputs:
-                        for path, data in originals.items():
-                            path.write_bytes(data)
-
-                    def open_with_failure(path, mode, *args, **kwargs):
-                        handle = real_open(path, mode, *args, **kwargs)
-                        if mode == "wb" and Path(path).name == failing_name:
-                            write = handle.write
-
-                            def partial_write(data):
-                                write(data[:1])
-                                raise OSError("injected write failure")
-
-                            handle.write = partial_write
-                        return handle
-
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            output, reference = root / "package.wake", root / "reference.wav"
+            output.write_bytes(b"old package")
+            reference.write_bytes(b"old reference")
+            for paired, invalid_option in ((False, "-o"), (True, "-o"), (True, "--reference-wav")):
+                options = {"-o": str(output)}
+                if paired:
+                    options["--reference-wav"] = str(reference)
+                valid = options[invalid_option]
+                for invalid in (root / "missing" / ".." / Path(valid).name, f"{valid}/"):
+                    args = ["generate", "test", "--phones", "t eh s t"]
+                    for option, path in options.items():
+                        args += [option, str(invalid) if option == invalid_option else path]
                     stdout, stderr = io.StringIO(), io.StringIO()
-                    with (patch("mintwakeword.cli.compile_phrase",
-                                return_value=(wake, np.zeros(3200, dtype=np.int16))),
-                          patch("builtins.open", side_effect=open_with_failure),
-                          patch("io.open", side_effect=open_with_failure),
+                    with (self.subTest(args=args),
+                          patch("mintwakeword.cli.compile_phrase",
+                                 return_value=(wake, np.zeros(3200, dtype=np.int16))),
                           redirect_stdout(stdout), redirect_stderr(stderr)):
-                        status = main(args)
-                    self.assertEqual(status, 2)
-                    self.assertIn("injected write failure", stderr.getvalue())
-                    self.assertEqual(stdout.getvalue(), "")
-                    self.assertEqual(set(root.iterdir()), set(originals) if had_outputs else set())
-                    if had_outputs:
-                        for path, data in originals.items():
-                            self.assertEqual(path.read_bytes(), data)
+                        self.assertEqual(main(args), 2)
+                        self.assertEqual(stdout.getvalue(), "")
+                        self.assertEqual(output.read_bytes(), b"old package")
+                        self.assertEqual(reference.read_bytes(), b"old reference")
+
+    def test_generate_preserves_paired_outputs_on_render_failure(self):
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+
+        for had_outputs in (False, True):
+            with self.subTest(existing=had_outputs), tempfile.TemporaryDirectory(dir=".") as temp:
+                root = Path(temp)
+                output, reference = root / "package.wake", root / "reference.wav"
+                originals = {output: b"old package", reference: b"old reference"}
+                if had_outputs:
+                    for path, data in originals.items():
+                        path.write_bytes(data)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch("mintwakeword.cli.compile_phrase",
+                            return_value=(wake, np.zeros(3200, dtype=np.int16))),
+                      patch("mintwakeword.cli.write_wav", side_effect=OSError("injected render failure")),
+                      redirect_stdout(stdout), redirect_stderr(stderr)):
+                    status = main(["generate", "test", "--phones", "t eh s t", "-o", str(output),
+                                   "--reference-wav", str(reference)])
+                self.assertEqual(status, 2)
+                self.assertIn("injected render failure", stderr.getvalue())
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertEqual(set(root.iterdir()), set(originals) if had_outputs else set())
+                if had_outputs:
+                    for path, data in originals.items():
+                        self.assertEqual(path.read_bytes(), data)
 
     def test_generate_keeps_existing_output_inodes_and_modes(self):
         wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)

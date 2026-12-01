@@ -116,10 +116,6 @@ impl Wake {
             threshold,
         })
     }
-
-    pub fn threshold(&self) -> f64 {
-        self.threshold
-    }
 }
 
 #[cfg(test)]
@@ -147,7 +143,7 @@ mod tests {
         let valid = test_package(20, 2.5, TEST_META);
         let wake = Wake::from_bytes(&valid).unwrap();
         assert_eq!(wake.template, vec![[0; 12]; 20]);
-        assert_eq!(wake.threshold(), 2.5);
+        assert_eq!(wake.threshold, 2.5);
         assert!(Wake::from_bytes(&test_package(300, 1008.0625, TEST_META)).is_ok());
         assert!(Wake::from_bytes(&test_package(19, 0.0, TEST_META)).is_err());
         assert!(Wake::from_bytes(&test_package(301, 0.0, TEST_META)).is_err());
