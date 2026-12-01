@@ -1,5 +1,6 @@
 """Shared frontend and lossless WAV I/O."""
 
+import os
 import struct
 import wave
 
@@ -84,7 +85,9 @@ def read_pcm(source, samples):
     return pcm
 
 
-def write_wav(path, pcm):
-    with wave.open(str(path), "wb") as wav:
+def write_wav(destination, pcm):
+    if isinstance(destination, os.PathLike):
+        destination = os.fspath(destination)
+    with wave.open(destination, "wb") as wav:
         wav.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
         wav.writeframes(np.asarray(pcm, dtype="<i2").tobytes())

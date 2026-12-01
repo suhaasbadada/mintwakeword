@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -193,6 +193,42 @@ class CoreTests(unittest.TestCase):
             self.assertFalse(unsupported.exists())
             self.assertEqual(output.read_bytes(), b"keep me")
 
+    def test_generate_rejects_new_filesystem_aliases(self):
+        for first, second in (("Demo.wake", "demo.wake"), ("café.wake", "cafe\u0301.wake")):
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory(dir=".") as temp:
+                output, reference = Path(temp) / first, Path(temp) / second
+                output.touch()
+                aliases = reference.exists() and output.samefile(reference)
+                output.unlink()
+                if not aliases:
+                    self.skipTest("filesystem distinguishes these names")
+                wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+                pcm = np.zeros(3200, dtype=np.int16)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch("mintwakeword.cli.compile_phrase", return_value=(wake, pcm)),
+                      redirect_stdout(stdout), redirect_stderr(stderr)):
+                    status = main(["generate", "test", "--phones", "t eh s t", "-o", str(output),
+                                   "--reference-wav", str(reference)])
+                self.assertEqual(status, 2)
+                self.assertIn("distinct files", stderr.getvalue())
+                self.assertEqual(stdout.getvalue(), "")
+                if output.exists():
+                    self.assertEqual(output.read_bytes(), b"")
+
+    def test_subcommands_reject_abbreviated_options(self):
+        with tempfile.TemporaryDirectory() as temp:
+            package, wav = Path(temp) / "test.wake", Path(temp) / "test.wav"
+            for args in (("generate", "test", "--phones", "t eh s t", "-o", package,
+                          "--reference-w", wav),
+                         ("detect", package, wav, "--thresh", "2.5"),
+                         ("listen", package, "--thresh", "2.5"),
+                         ("evaluate", package, "--pos", wav)):
+                with self.subTest(command=args[0]):
+                    result = cli(*args, check=False)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(f"unrecognized arguments: {args[-2]}", result.stderr)
+                    self.assertFalse(result.stdout)
+
     def test_listen_escapes_package_phrase_in_banner(self):
         with tempfile.TemporaryDirectory() as temp:
             package = Path(temp) / "test.wake"
@@ -244,6 +280,8 @@ class EndToEnd(unittest.TestCase):
             path = Path(temp)
             one, two, demo = (path / name for name in ("one.wake", "two.wake", "ref.wav"))
             options = ("generate", "Hey Nova", "--phones", "hh ey n ow v ax")
+            for destination in (one, demo):
+                destination.write_bytes(b"stale" * RATE)
             report = json.loads(cli(*options, "-o", one, "--reference-wav", demo).stdout)
             cli(*options, "-o", two)
             self.assertEqual(one.read_bytes(), two.read_bytes())
@@ -254,6 +292,7 @@ class EndToEnd(unittest.TestCase):
             import wave
             with wave.open(str(demo), "rb") as wav:
                 phrase = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+            self.assertEqual(demo.stat().st_size, 44 + phrase.nbytes)
             pcm = np.concatenate((np.zeros(RATE, dtype=np.int16), phrase // 2,
                                   np.zeros(2*RATE, dtype=np.int16), phrase,
                                   np.zeros(RATE, dtype=np.int16)))

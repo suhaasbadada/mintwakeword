@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import os
 import sys
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from subprocess import SubprocessError
 
@@ -12,6 +14,9 @@ from .audio import RATE, write_wav
 from .detect import Detector, scan_wav
 from .generate import DEFAULT_THRESHOLD, VOICE, VOICES, compile_phrase
 from .package import Wake
+
+
+OUTPUT_ALIAS_ERROR = "package and reference WAV outputs must be distinct files"
 
 
 def _replay(wake, path, threshold):
@@ -27,6 +32,10 @@ def _file_identity(path):
     except FileNotFoundError:
         return path
     return stat.st_dev, stat.st_ino
+
+
+def _open_without_truncation(path, flags):
+    return os.open(path, flags & ~os.O_TRUNC)
 
 
 def _listen(wake, threshold):
@@ -78,8 +87,9 @@ def _evaluate(args, wake):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="mintwakeword")
-    commands = parser.add_subparsers(dest="command", required=True)
+    exact_parser = partial(argparse.ArgumentParser, allow_abbrev=False)
+    parser = exact_parser(prog="mintwakeword")
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=exact_parser)
     generate = commands.add_parser("generate", help="synthesize explicit phones and compile a .wake file")
     generate.add_argument("phrase")
     generate.add_argument("--phones", required=True)
@@ -103,12 +113,20 @@ def main(argv=None):
     try:
         if args.command == "generate":
             if args.reference_wav and _file_identity(args.output) == _file_identity(args.reference_wav):
-                raise ValueError("package and reference WAV outputs must be distinct files")
+                raise ValueError(OUTPUT_ALIAS_ERROR)
             wake, pcm = compile_phrase(args.phrase, args.phones, args.threshold, args.voice)
             encoded = wake.encode()
-            args.output.write_bytes(encoded)
             if args.reference_wav:
-                write_wav(args.reference_wav, pcm)
+                with (open(args.output, "wb", opener=_open_without_truncation) as package,
+                      open(args.reference_wav, "wb", opener=_open_without_truncation) as reference):
+                    if os.path.samestat(os.fstat(package.fileno()), os.fstat(reference.fileno())):
+                        raise ValueError(OUTPUT_ALIAS_ERROR)
+                    package.truncate(0)
+                    reference.truncate(0)
+                    package.write(encoded)
+                    write_wav(reference, pcm)
+            else:
+                args.output.write_bytes(encoded)
             report = {"size_bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}
         else:
             wake = Wake.load(args.package)

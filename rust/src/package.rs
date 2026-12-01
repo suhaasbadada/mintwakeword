@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -17,7 +17,7 @@ const MAX_FRAMES: usize = 300;
 const MAX_BYTES: usize = HEADER + MAX_METADATA + MAX_FRAMES * DIMS + DIGEST;
 const MAX_DISTANCE: f64 = 254.0 * 254.0 / 64.0;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Metadata {
     phrase: String,
@@ -90,14 +90,11 @@ impl Wake {
         if metadata.iter().find(|byte| !b" \t\n\r".contains(byte)) != Some(&b'{') {
             return Err(invalid_data("invalid .wake metadata"));
         }
-        let Metadata {
-            phrase,
-            locale,
-            phones,
-            generator,
-        } = serde_json::from_slice(metadata)?;
-        if locale != "en-US"
-            || !phrase
+        let metadata: Metadata =
+            serde_json::from_slice(metadata).map_err(|_| invalid_data("invalid .wake metadata"))?;
+        if metadata.locale != "en-US"
+            || !metadata
+                .phrase
                 .chars()
                 .any(|ch| !ch.is_whitespace() && !('\x1c'..='\x1f').contains(&ch))
         {
@@ -113,7 +110,7 @@ impl Wake {
             .collect();
         let threshold = check_threshold(f64::from_le_bytes(data[16..24].try_into().unwrap()))?;
         Ok(Self {
-            metadata: json!({"phrase": phrase, "locale": locale, "phones": phones, "generator": generator}),
+            metadata: json!(metadata),
             template,
             threshold,
         })
@@ -156,7 +153,10 @@ mod tests {
     fn package_validation() {
         let valid = test_package(20, 2.5, TEST_META);
         let wake = Wake::from_bytes(&valid).unwrap();
-        assert_eq!(wake.metadata()["phrase"], "mint");
+        assert_eq!(
+            wake.metadata(),
+            &serde_json::from_slice::<Value>(TEST_META).unwrap()
+        );
         assert_eq!(wake.template_frames(), 20);
         assert_eq!(wake.threshold(), 2.5);
         assert!(Wake::from_bytes(&test_package(300, 1008.0625, TEST_META)).is_ok());
@@ -203,8 +203,11 @@ mod tests {
             br#"["mint","en-US","x","test"]"#,
             br#"{"phrase":"old","phrase":"mint","locale":"en-US","phones":"x","generator":"test"}"#,
             br#"{"phrase":"mint","locale":"en-US","phones":"x","generator":"test","extra":18446744073709551617}"#,
+            br#"{"phrase":"mint","locale":"en-US","phones":"x","generator":"test","\u001b[2J":0}"#,
         ] {
-            assert!(Wake::from_bytes(&test_package(20, 2.5, metadata)).is_err());
+            let error = Wake::from_bytes(&test_package(20, 2.5, metadata)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), "invalid .wake metadata");
         }
     }
 }
