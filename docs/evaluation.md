@@ -8,7 +8,15 @@ The `Hey Nova` example generated a 770-byte package (SHA-256 `2b2a338e460b601b9c
 
 Development-only check using the first 12 files by name from each of `audio/view glass` (target) and `audio/smart mirror` (non-target) in the [Picovoice wake-word benchmark](https://github.com/Picovoice/wake-word-benchmark). Each was converted with `ffmpeg -ac 1 -ar 16000 -c:a pcm_s16le`; none of these recordings are bundled. With `v y uw g l ae s`, `kal16`, and threshold **2.0**, the baseline missed **12/12** target files and triggered on **0/12** non-target files. Target best distances: 2.781–6.108; non-target: 5.010–6.421. This small, clip-based check is not evidence of an always-on false-wakes/hour rate.
 
-On the same development clips, changing the reference voice to `awb` and using a retrospectively selected threshold of 3.5 would catch 11/12 target clips and trigger on 0/12 non-target clips. With that setting held fixed, a second set (filenames 13–32 in each directory, pinned to [8491919](https://github.com/Picovoice/wake-word-benchmark/tree/84919190fb1891bf0936dcb577d9268e467f876f/audio)) yielded **12/20 detections and 1/20 false accepts**. The split is by filename, not verified disjoint by speaker. These are not near-homophones or accent-labeled clips, and this is not a result for `Hey Nova`. The tuned setting still failed the pilot miss-rate bar.
+On the same development clips, generating the reference with `--voice awb` (requires that voice in your Flite build) and using a retrospectively selected `--threshold 3.5` would catch 11/12 target clips and trigger on 0/12 non-target clips. With that setting held fixed, a second set (filenames 13–32 in each directory, pinned to [8491919](https://github.com/Picovoice/wake-word-benchmark/tree/84919190fb1891bf0936dcb577d9268e467f876f/audio)) yielded **12/20 detections and 1/20 false accepts**. The split is by filename, not verified disjoint by speaker. These are not near-homophones or accent-labeled clips, and this is not a result for `Hey Nova`. The tuned setting still failed the pilot miss-rate bar.
+
+## Labeled replay
+
+```sh
+uv run mintwakeword evaluate hey_nova.wake --positive nova.wav --negative speech.wav
+```
+
+Repeat either flag to add clips. At least one nonempty WAV is required for each label, and each input must be a distinct file across both labels. Each clip starts with a fresh detector. A positive clip is missed if it produces no wake; a negative clip is falsely accepted if it produces at least one. The report also counts every wake on negative clips and sums their duration as `negative_hours`. These are clip-based results, not an always-on false-wakes/hour measurement.
 
 ## Next accuracy gate
 

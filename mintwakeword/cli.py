@@ -45,6 +45,7 @@ def _file_identity(path):
 
 
 def _open_without_truncation(path, flags):
+    # Compare the open outputs before truncating: distinct paths can alias.
     return os.open(path, flags & ~os.O_TRUNC)
 
 
