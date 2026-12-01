@@ -64,35 +64,39 @@ def _check_output_pair(output, reference):
             output.unlink()
 
 
-def _write_outputs(output, reference, encoded, pcm):
-    destinations = [_resolve_output(output)]
-    if reference is not None:
-        destinations.append(_resolve_output(reference))
+def _open_existing_output(path, flags):
+    return os.open(path, (flags & ~(os.O_TRUNC | os.O_CREAT)) | os.O_NONBLOCK)
 
+
+def _write_pair(output, reference, encoded, pcm):
+    with TemporaryDirectory() as directory:
+        package_stage = Path(directory) / "package.wake"
+        reference_stage = Path(directory) / "reference.wav"
+        package_stage.write_bytes(encoded)
+        write_wav(reference_stage, pcm)
+        payloads = (package_stage.read_bytes(), reference_stage.read_bytes())
+
+    output, reference = _resolve_output(output), _resolve_output(reference)
+    _check_output_pair(output, reference)
     with ExitStack() as stack:
-        staged = []
-        for index, destination in enumerate(destinations):
+        handles = {}
+        for path in (output, reference):
             try:
-                mode = destination.stat().st_mode
+                handle = stack.enter_context(open(path, "wb", opener=_open_existing_output))
             except FileNotFoundError:
-                mode = None
-            if mode is not None and not stat.S_ISREG(mode):
-                raise ValueError(f"output must be a regular file: {str(destination)!r}")
-            directory = stack.enter_context(TemporaryDirectory(dir=destination.parent))
-            path = Path(directory) / destination.name
-            with open(path, "wb") as handle:
-                if index == 0:
-                    handle.write(encoded)
-                else:
-                    write_wav(handle, pcm)
-            if mode is not None:
-                path.chmod(mode & 0o777)
-            staged.append(path)
-
-        if reference is not None:
-            _check_output_pair(*destinations)
-        for path, destination in zip(staged, destinations, strict=True):
-            path.replace(destination)
+                continue
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ValueError(f"output must be a regular file: {str(path)!r}")
+            handles[path] = handle
+        for path in (output, reference):
+            if path not in handles:
+                handles[path] = stack.enter_context(open(path, "xb"))
+        package, wav = handles[output], handles[reference]
+        if os.path.samestat(os.fstat(package.fileno()), os.fstat(wav.fileno())):
+            raise ValueError(OUTPUT_ALIAS_ERROR)
+        for handle, data in zip((package, wav), payloads, strict=True):
+            handle.write(data)
+            handle.truncate()
 
 
 def _listen(wake, threshold):
@@ -171,7 +175,10 @@ def main(argv=None):
                 raise ValueError(OUTPUT_ALIAS_ERROR)
             wake, pcm = compile_phrase(args.phrase, args.phones, args.threshold, args.voice)
             encoded = wake.encode()
-            _write_outputs(args.output, args.reference_wav, encoded, pcm)
+            if args.reference_wav is None:
+                args.output.write_bytes(encoded)
+            else:
+                _write_pair(args.output, args.reference_wav, encoded, pcm)
             report = {"size_bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}
         else:
             wake = Wake.load(args.package)

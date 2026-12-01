@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -329,21 +330,18 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), original)
             self.assertEqual(reference.read_bytes(), original)
 
-    def test_generate_preserves_outputs_on_partial_write(self):
+    def test_generate_preserves_paired_outputs_on_staging_failure(self):
         wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
         real_open = open
-        for paired, failing_name in ((False, "test.wake"), (True, "test.wake"),
-                                     (True, "reference.wav")):
+        for failing_name in ("package.wake", "reference.wav"):
             for had_outputs in (False, True):
-                with (self.subTest(paired=paired, failure=failing_name, existing=had_outputs),
+                with (self.subTest(failure=failing_name, existing=had_outputs),
                       tempfile.TemporaryDirectory(dir=".") as temp):
                     root = Path(temp)
-                    output, reference = root / "test.wake", root / "reference.wav"
-                    originals = {output: b"old package"}
-                    args = ["generate", "test", "--phones", "t eh s t", "-o", str(output)]
-                    if paired:
-                        originals[reference] = b"old reference"
-                        args += ["--reference-wav", str(reference)]
+                    output, reference = root / "package.wake", root / "reference.wav"
+                    originals = {output: b"old package", reference: b"old reference"}
+                    args = ["generate", "test", "--phones", "t eh s t", "-o", str(output),
+                            "--reference-wav", str(reference)]
                     if had_outputs:
                         for path, data in originals.items():
                             path.write_bytes(data)
@@ -374,6 +372,61 @@ class CoreTests(unittest.TestCase):
                     if had_outputs:
                         for path, data in originals.items():
                             self.assertEqual(path.read_bytes(), data)
+
+    def test_generate_keeps_existing_output_inodes_and_modes(self):
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+        expected_package = checksummed(WIRE_HEADER + WIRE_META + bytes(240))
+        pcm = np.zeros(3200, dtype=np.int16)
+        for paired in (False, True):
+            with self.subTest(paired=paired), tempfile.TemporaryDirectory(dir=".") as temp:
+                root = Path(temp)
+                output, reference = root / "package.wake", root / "reference.wav"
+                args = ["generate", "test", "--phones", "t eh s t", "-o", str(output)]
+                destinations = (output, reference) if paired else (output,)
+                if paired:
+                    args += ["--reference-wav", str(reference)]
+                for path in destinations:
+                    path.write_bytes(b"stale" * RATE)
+                    path.chmod(0o640)
+                    path.with_suffix(".link" + path.suffix).hardlink_to(path)
+                with (patch("mintwakeword.cli.compile_phrase", return_value=(wake, pcm)),
+                      redirect_stdout(io.StringIO())):
+                    self.assertEqual(main(args), 0)
+                for path in destinations:
+                    self.assertTrue(path.samefile(path.with_suffix(".link" + path.suffix)))
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+                self.assertEqual(output.read_bytes(), expected_package)
+                if paired:
+                    with wave.open(str(reference), "rb") as wav:
+                        self.assertEqual(wav.readframes(wav.getnframes()), bytes(6400))
+                    self.assertEqual(reference.stat().st_size, 44 + 6400)
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses file mode restrictions")
+    def test_generate_does_not_overwrite_read_only_destinations(self):
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 2.5)
+        for paired, protected_name in ((False, "package.wake"), (True, "package.wake"),
+                                       (True, "reference.wav")):
+            with (self.subTest(paired=paired, protected=protected_name),
+                  tempfile.TemporaryDirectory(dir=".") as temp):
+                root = Path(temp)
+                output, reference = root / "package.wake", root / "reference.wav"
+                args = ["generate", "test", "--phones", "t eh s t", "-o", str(output)]
+                originals = {output: b"old package"}
+                if paired:
+                    originals[reference] = b"old reference"
+                    args += ["--reference-wav", str(reference)]
+                for path, payload in originals.items():
+                    path.write_bytes(payload)
+                (root / protected_name).chmod(0o444)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch("mintwakeword.cli.compile_phrase",
+                            return_value=(wake, np.zeros(3200, dtype=np.int16))),
+                      redirect_stdout(stdout), redirect_stderr(stderr)):
+                    self.assertEqual(main(args), 2)
+                self.assertFalse(stdout.getvalue())
+                self.assertIn("Permission denied", stderr.getvalue())
+                for path, payload in originals.items():
+                    self.assertEqual(path.read_bytes(), payload)
 
     def test_subcommands_reject_abbreviated_options(self):
         with tempfile.TemporaryDirectory() as temp:
