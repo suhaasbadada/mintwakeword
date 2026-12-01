@@ -41,6 +41,28 @@ uv run --locked python -m mintwakeword.benchmark hey_nova.wake benchmark.json --
 
 The command validates both splits, rejects speaker ID overlap and exact PCM duplicates, and replays only the selected split. It reports misses, unmatched wakes in positive recordings, near-miss clip false accepts, and background wakes/hour separately, overall and by supplied accent. It matches each event to at most one phrase end, up to 200 ms early or 1 s late. The p95 is signed audio-timeline delay for matched events only, not microphone or wall-clock latency. Background is streamed continuously within each WAV, with detector state reset between recordings. The one-sided 95% upper bound assumes Poisson counts (exact at zero, conservative otherwise). The tool cannot verify that speaker labels are accurate or detect overlap between excerpts from the same source; keep source sessions disjoint yourself.
 
+## Frozen-model replay experiment
+
+The experimental probe in `experiments/frozen_replay.py` uses one shared, frozen English keyword spotter, with no per-phrase training or speech synthesis. The phrase text is tokenized with the model's SentencePiece vocabulary. This is a development tool, **not** a `.wake` format, a runtime replacement, or support for explicit pronunciations.
+
+Use the [upstream GigaSpeech 3.3M keyword model archive](https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2) (SHA-256 `f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a`). No weights or recordings are bundled here. The probe loads the three INT8 components, vocabulary, and tokenizer from the extracted directory.
+
+```sh
+uv run --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+  python -m experiments.frozen_replay ./sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 \
+  --phrase 'Hey Plum' --phrase 'Hey Free' hey_plum.wav hey_free.wav
+```
+
+Each WAV gets a fresh stream. The probe uses 100 ms chunks, one CPU thread, beam width 4, threshold 0.25, and 500 ms of trailing silence. It marks events emitted after the end of the recording. Its `emitted_s` value is the audio received by the decoder, not a measured physical-microphone latency.
+
+At that fixed setting, both clearer synthetic demo WAVs triggered only their intended keywords. Concatenating Plum → Free → Plum produced all three events in order with no EOF padding needed for any event. On three additional macOS synthetic voices with Plum, Free, and Nova enrolled together, all nine intended utterances triggered their own keywords, but all nine needed trailing silence. Of 15 non-homophone distractors (`Hey Plan`, `Hey Tree`, `Hey Flee`, `Hey Noah`, `Hey Nora`, once per voice), one `Hey Tree` clip triggered `Hey Free`. All three `Hey Plumb` clips triggered `Hey Plum`; the homophones cannot be distinguished reliably from audio alone and are counted separately.
+
+On the same 20 human `View Glass` and 20 human `Smart Mirror` clips described above, with only `View Glass` enrolled, the frozen model detected **18/20** targets and falsely accepted **0/20** negatives. The tuned template baseline detected **12/20** with **1/20** false accepts. This is promising, but the clips are neither speaker-verified nor accent-labeled, and `Smart Mirror` is not a close sound-alike. It does not establish `Hey Plum`, `Hey Free`, or `Hey Nova` recall for human speakers, nor always-on false-wake rates.
+
+**Competing-phrase control:** Adding `Hey Plan`, `Hey Tree`, `Hey Flee`, `Hey Noah`, and `Hey Nora` to the same search and treating their events as non-wakes did not fix the known `Hey Tree` → `Hey Free` error. On the same synthetic set, all 9 targets still fired and 1 of 15 non-homophone negatives still fired as a target.
+
+**Transcript gate (rejected):** A second pass with `faster-whisper` 1.2.1 and frozen `base.en` (CPU INT8, greedy decoding, no prompt, up to two seconds of real audio preceding each candidate's emission) rejected the `Hey Tree` false wake. Requiring the exact phrase as contiguous transcript words also dropped 3 of 9 synthetic targets and 1 of 18 human `View Glass` candidates, reducing overall human target recall from 18/20 to 17/20 with false accepts unchanged at 0/20. Median verifier inference was about 395 ms per candidate on the test Mac, excluding time spent waiting for the first-stage candidate. This was a development replay, not real-time latency validation. Do not ship a hard transcript gate on this evidence; test score-based acoustic separation on independent human near-misses instead.
+
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
