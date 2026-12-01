@@ -1,0 +1,1 @@
+"""MintWakeWord reference implementation."""
