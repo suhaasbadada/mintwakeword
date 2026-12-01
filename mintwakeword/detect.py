@@ -68,12 +68,17 @@ class Detector:
             raise ValueError("detector is finished")
         if len(pcm) % 2:
             raise ValueError("PCM chunks must contain whole 16-bit samples")
-        self._pending.extend(pcm)
-        need = FRAME + (BLOCK - 1) * HOP
+        pcm = memoryview(pcm)
+        need = (FRAME + (BLOCK - 1) * HOP) * 2
         events = []
-        while len(self._pending) >= need * 2:
-            events.extend(self._consume(bytes(self._pending[:need * 2])))
-            del self._pending[:BLOCK * HOP * 2]
+        offset = 0
+        while offset < len(pcm):
+            end = min(len(pcm), offset + need - len(self._pending))
+            self._pending.extend(pcm[offset:end])
+            if len(self._pending) == need:
+                events.extend(self._consume(bytes(self._pending)))
+                del self._pending[:BLOCK * HOP * 2]
+            offset = end
         return events
 
     def finish(self):

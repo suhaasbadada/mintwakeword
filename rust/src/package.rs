@@ -56,7 +56,7 @@ impl Wake {
     }
 
     /// Validate a complete v1 package held in memory.
-    pub fn from_bytes(data: &[u8]) -> io::Result<Self> {
+    pub(crate) fn from_bytes(data: &[u8]) -> io::Result<Self> {
         if !(HEADER + DIGEST..=MAX_BYTES).contains(&data.len()) {
             return Err(invalid_data("invalid .wake size"));
         }

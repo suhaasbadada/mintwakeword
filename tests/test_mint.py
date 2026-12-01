@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 import wave
 from contextlib import redirect_stderr, redirect_stdout
@@ -117,6 +118,19 @@ class CoreTests(unittest.TestCase):
         events = detector.feed(b"\x00\x10" * 28000) + detector.finish()
         self.assertEqual([(e.start_s, e.end_s, e.distance) for e in events],
                          [(0.01, 0.165, 0.0), (1.51, 1.665, 0.0)])
+
+    def test_large_pcm_feed_uses_bounded_working_memory(self):
+        pcm = bytes(1 << 20)
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 0.0)
+        detector = Detector(wake)
+        tracemalloc.start()
+        try:
+            events = detector.feed(pcm) + detector.finish()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(events, [])
+        self.assertLess(peak, len(pcm) // 2)
 
     def test_detector_rejects_invalid_in_memory_packages(self):
         metadata = json.loads(WIRE_META)
