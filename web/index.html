@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MintWakeWord · Wake-word lab</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header><b>MintWakeWord</b><span>EXPERIMENTAL</span></header>
+  <h1>Make a wake word.<br>Try it right here.</h1>
+  <p class="intro">No training or enrollment recordings. The browser loads the engine over the network; your audio stays on this device.</p>
+  <div class="layout">
+    <section>
+      <h2>01 / Generate</h2>
+      <form id="generator">
+        <label for="preset">Start with an example</label>
+        <select id="preset"><option>Hey Nova</option><option>Hey Luna</option><option>Hey Max</option><option>Hey Plum</option><option>Hey Free</option><option>Custom</option></select>
+        <label for="phrase">Phrase label</label>
+        <input id="phrase" value="Hey Nova" maxlength="200" required>
+        <label for="phones">Pronunciation <small>· Flite phones</small></label>
+        <input id="phones" value="hh ey n ow v ax" maxlength="250" spellcheck="false" required>
+        <p class="hint">The phones control what the detector listens for. Editing the label alone does not change the pronunciation.</p>
+        <button>Generate .wake</button>
+      </form>
+      <div id="downloads" hidden>
+        <p id="artifact"></p><audio id="reference" controls preload="none"></audio>
+        <p><a id="downloadWake" download>Download .wake</a> · <a id="downloadWav" download>Reference WAV</a></p>
+      </div>
+    </section>
+    <section>
+      <h2>02 / Test</h2>
+      <label for="package">Use an existing .wake (optional)</label>
+      <input id="package" type="file" accept=".wake">
+      <label for="wav">Choose a WAV · up to 15 seconds</label>
+      <input id="wav" type="file" accept=".wav,audio/wav">
+      <div class="actions"><button id="testFile" disabled>Test WAV</button><button id="record" disabled>Record 4 seconds</button><button id="testReference" disabled>Test reference</button></div>
+      <p class="hint">Recording is a short replay test, not always-on listening. A match on the synthetic reference does not predict human accuracy.</p>
+      <div id="result" hidden><strong id="verdict"></strong><p id="metrics"></p><ul id="events"></ul></div>
+    </section>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+  <footer><a href="https://github.com/suhaasbadada/mintwakeword">Source and evaluation</a> · <a href="flite-COPYING.txt">Flite license</a></footer>
+</main>
+</body>
+</html>
