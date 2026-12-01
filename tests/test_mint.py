@@ -1,17 +1,22 @@
 import hashlib
+import io
 import json
 import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
 from mintwakeword.audio import DIMS, RATE, write_wav
+from mintwakeword.cli import main
 from mintwakeword.detect import Detector, dtw, scan_wav
 from mintwakeword.package import Wake
 
@@ -78,8 +83,13 @@ class CoreTests(unittest.TestCase):
 
     def test_metadata_validated_on_encode_and_load(self):
         meta = json.loads(WIRE_META)
-        invalid = [[], dict(meta, phrase="\x1c　"), dict(meta, phrase=42), dict(meta, phrase="\ud800"),
-                   dict(meta, locale="en-GB"), dict(meta, phones=[]), dict(meta, generator=None)]
+        nested = 0
+        for _ in range(130):
+            nested = [nested]
+        invalid = [[], ["test", "en-US", "t eh s t", "test"], dict(meta, phrase="\x1c　"),
+                   dict(meta, phrase=42), dict(meta, phrase="\ud800"), dict(meta, locale="en-GB"),
+                   dict(meta, phones=[]), dict(meta, generator=None),
+                   dict(meta, extra=18446744073709551617), dict(meta, extra=nested)]
         invalid += [{key: value for key, value in meta.items() if key != missing} for missing in meta]
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "test.wake"
@@ -92,10 +102,18 @@ class CoreTests(unittest.TestCase):
                     path.write_bytes(checksummed(WIRE_HEADER + wire + WIRE_PAYLOAD))
                     with self.assertRaises(ValueError):
                         Wake.load(path)
-            duplicate = b'{"phrase":"\\ud800",' + WIRE_META[1:]
-            path.write_bytes(checksummed(WIRE_HEADER + duplicate + WIRE_PAYLOAD))
-            with self.assertRaises(ValueError):
-                Wake.load(path)
+            for previous in (b'"\\ud800"', b'"old"'):
+                duplicate = b'{"phrase":' + previous + b',' + WIRE_META[1:]
+                path.write_bytes(checksummed(WIRE_HEADER + duplicate + WIRE_PAYLOAD))
+                with self.assertRaises(ValueError):
+                    Wake.load(path)
+
+    def test_sustained_match_can_emit_after_cooldown(self):
+        wake = Wake(json.loads(WIRE_META), np.zeros((20, 12), dtype=np.int8), 0.0)
+        detector = Detector(wake)
+        events = detector.feed(b"\x00\x10" * 28000) + detector.finish()
+        self.assertEqual([(e.start_s, e.end_s, e.distance) for e in events],
+                         [(0.01, 0.165, 0.0), (1.51, 1.665, 0.0)])
 
     def test_classic_wav_framing(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
@@ -130,6 +148,63 @@ class CoreTests(unittest.TestCase):
                                       "false_reject_fraction": 1.0, "negative_clips": 1,
                                       "false_accept_fraction": 0.0, "false_wakes": 0,
                                       "negative_hours": 0.1 / 3600, "threshold": 2.5})
+
+    def test_evaluation_rejects_file_aliases_within_and_across_labels(self):
+        fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package, positive, negative = (root / p for p in ("test.wake", "pos.wav", "neg.wav"))
+            package.write_bytes(checksummed(WIRE_HEADER + WIRE_META + WIRE_PAYLOAD))
+            positive.write_bytes(wav_bytes(9000, fmt))
+            negative.write_bytes(positive.read_bytes())
+            for label, original in (("--positive", positive), ("--negative", negative),
+                                    ("--negative", positive)):
+                alias = root / "alias.wav"
+                alias.hardlink_to(original)
+                result = cli("evaluate", package, "--positive", positive, "--negative", negative,
+                             label, alias, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("distinct file", result.stderr)
+                self.assertFalse(result.stdout)
+                alias.unlink()
+
+    def test_generate_rejects_output_aliases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output, hardlink, symlink = (root / p for p in ("test.wake", "hard.wav", "sym.wav"))
+            options = ("generate", "Hey Nova", "--phones", "hh ey n ow v ax", "-o", output)
+            symlink.symlink_to(output)
+            for alias in (output, symlink):
+                result = cli(*options, "--reference-wav", alias, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("distinct files", result.stderr)
+                self.assertFalse(output.exists())
+            output.write_bytes(b"keep me")
+            hardlink.hardlink_to(output)
+            result = cli(*options, "--reference-wav", hardlink, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("distinct files", result.stderr)
+            self.assertFalse(result.stdout)
+            self.assertEqual(hardlink.read_bytes(), b"keep me")
+            unsupported = root / "unsupported.wake"
+            result = cli(*options, "--output", unsupported, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("unrecognized arguments: --output", result.stderr)
+            self.assertFalse(unsupported.exists())
+            self.assertEqual(output.read_bytes(), b"keep me")
+
+    def test_listen_escapes_package_phrase_in_banner(self):
+        with tempfile.TemporaryDirectory() as temp:
+            package = Path(temp) / "test.wake"
+            metadata = dict(json.loads(WIRE_META), phrase="café\x1b[2J\x9b2J\nnext")
+            package.write_bytes(checksummed(WIRE_HEADER + json.dumps(metadata).encode() + WIRE_PAYLOAD))
+            stream = MagicMock()
+            stream.__enter__.return_value.read.side_effect = KeyboardInterrupt
+            audio = SimpleNamespace(RawInputStream=MagicMock(return_value=stream), PortAudioError=OSError)
+            banner = io.StringIO()
+            with patch.dict(sys.modules, sounddevice=audio), redirect_stderr(banner):
+                self.assertEqual(main(["listen", str(package)]), 0)
+            self.assertEqual(banner.getvalue(), "Listening for 'café\\x1b[2J\\x9b2J\\nnext' (Ctrl-C to stop)\n")
 
     def test_pronunciation_validation(self):
         with tempfile.TemporaryDirectory() as temp:

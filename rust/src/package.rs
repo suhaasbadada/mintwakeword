@@ -2,7 +2,8 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::audio::{Quantized, DIMS, FRAME, HOP, RATE};
@@ -15,6 +16,15 @@ const MIN_FRAMES: usize = 20;
 const MAX_FRAMES: usize = 300;
 const MAX_BYTES: usize = HEADER + MAX_METADATA + MAX_FRAMES * DIMS + DIGEST;
 const MAX_DISTANCE: f64 = 254.0 * 254.0 / 64.0;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Metadata {
+    phrase: String,
+    locale: String,
+    phones: String,
+    generator: String,
+}
 
 pub(crate) fn check_threshold(value: f64) -> io::Result<f64> {
     if (0.0..=MAX_DISTANCE).contains(&value) {
@@ -76,18 +86,20 @@ impl Wake {
             return Err(invalid_data(".wake checksum mismatch"));
         }
 
-        let metadata: Value = serde_json::from_slice(&data[HEADER..meta_end])?;
-        let fields = metadata
-            .as_object()
-            .ok_or_else(|| invalid_data("invalid .wake metadata"))?;
-        let text = |key| fields.get(key).and_then(Value::as_str);
-        if !text("phrase").is_some_and(|phrase| {
-            phrase
+        let metadata = &data[HEADER..meta_end];
+        if metadata.iter().find(|byte| !b" \t\n\r".contains(byte)) != Some(&b'{') {
+            return Err(invalid_data("invalid .wake metadata"));
+        }
+        let Metadata {
+            phrase,
+            locale,
+            phones,
+            generator,
+        } = serde_json::from_slice(metadata)?;
+        if locale != "en-US"
+            || !phrase
                 .chars()
                 .any(|ch| !ch.is_whitespace() && !('\x1c'..='\x1f').contains(&ch))
-        }) || text("locale") != Some("en-US")
-            || text("phones").is_none()
-            || text("generator").is_none()
         {
             return Err(invalid_data("invalid .wake metadata"));
         }
@@ -101,7 +113,7 @@ impl Wake {
             .collect();
         let threshold = check_threshold(f64::from_le_bytes(data[16..24].try_into().unwrap()))?;
         Ok(Self {
-            metadata,
+            metadata: json!({"phrase": phrase, "locale": locale, "phones": phones, "generator": generator}),
             template,
             threshold,
         })
@@ -188,6 +200,9 @@ mod tests {
             br#"{"phrase":"mint","locale":"en-US","phones":[]}"#,
             br#"{"phrase":"mint","locale":"en-US","phones":"x","generator":null}"#,
             br#"{"phrase":"\ud800","locale":"en-US","phones":"x","generator":"test"}"#,
+            br#"["mint","en-US","x","test"]"#,
+            br#"{"phrase":"old","phrase":"mint","locale":"en-US","phones":"x","generator":"test"}"#,
+            br#"{"phrase":"mint","locale":"en-US","phones":"x","generator":"test","extra":18446744073709551617}"#,
         ] {
             assert!(Wake::from_bytes(&test_package(20, 2.5, metadata)).is_err());
         }

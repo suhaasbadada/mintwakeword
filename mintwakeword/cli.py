@@ -20,6 +20,15 @@ def _replay(wake, path, threshold):
             "events": [asdict(event) for event in events]}
 
 
+def _file_identity(path):
+    path = path.resolve()
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return path
+    return stat.st_dev, stat.st_ino
+
+
 def _listen(wake, threshold):
     try:
         import sounddevice
@@ -29,7 +38,7 @@ def _listen(wake, threshold):
     try:
         with sounddevice.RawInputStream(samplerate=RATE, channels=1,
                                         dtype="int16") as stream:
-            print(f"Listening for {wake.metadata['phrase']} (Ctrl-C to stop)", file=sys.stderr)
+            print(f"Listening for {wake.metadata['phrase']!r} (Ctrl-C to stop)", file=sys.stderr)
             while True:
                 data, overflow = stream.read(800)
                 if overflow:
@@ -52,9 +61,9 @@ def _listen(wake, threshold):
 def _evaluate(args, wake):
     if not args.positive or not args.negative:
         raise ValueError("evaluate requires at least one --positive and one --negative WAV")
-    paths = [path.resolve() for path in args.positive + args.negative]
-    if len(paths) != len(set(paths)):
-        raise ValueError("each evaluation WAV must have a distinct path")
+    identities = [_file_identity(path) for path in args.positive + args.negative]
+    if len(identities) != len(set(identities)):
+        raise ValueError("each evaluation WAV must be a distinct file")
     positives = [_replay(wake, path, args.threshold) for path in args.positive]
     negatives = [_replay(wake, path, args.threshold) for path in args.negative]
     if any(r["duration_s"] <= 0 for r in positives + negatives):
@@ -74,7 +83,7 @@ def main(argv=None):
     generate = commands.add_parser("generate", help="synthesize explicit phones and compile a .wake file")
     generate.add_argument("phrase")
     generate.add_argument("--phones", required=True)
-    generate.add_argument("-o", "--output", required=True, type=Path)
+    generate.add_argument("-o", dest="output", required=True, type=Path)
     generate.add_argument("--reference-wav", type=Path)
     generate.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     generate.add_argument("--voice", choices=VOICES, default=VOICE)
@@ -93,8 +102,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "generate":
-            if args.reference_wav and args.output.resolve() == args.reference_wav.resolve():
-                raise ValueError("package and reference WAV output paths must differ")
+            if args.reference_wav and _file_identity(args.output) == _file_identity(args.reference_wav):
+                raise ValueError("package and reference WAV outputs must be distinct files")
             wake, pcm = compile_phrase(args.phrase, args.phones, args.threshold, args.voice)
             encoded = wake.encode()
             args.output.write_bytes(encoded)

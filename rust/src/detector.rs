@@ -63,7 +63,7 @@ impl Dtw {
 pub struct Detector<'a> {
     wake: &'a Wake,
     threshold: f64,
-    lengths: Vec<usize>,
+    lengths: [usize; 6],
     frontend: Frontend,
     dtw: Dtw,
     candidate: Vec<Quantized>,
@@ -81,11 +81,7 @@ impl<'a> Detector<'a> {
     pub fn new(wake: &'a Wake, threshold: Option<f64>) -> io::Result<Self> {
         let threshold = check_threshold(threshold.unwrap_or(wake.threshold))?;
         let m = wake.template.len();
-        let mut lengths: Vec<_> = [70, 85, 100, 115, 130, 145]
-            .into_iter()
-            .map(|r| (m * r + 50) / 100)
-            .collect();
-        lengths.dedup();
+        let lengths = [70, 85, 100, 115, 130, 145].map(|r| (m * r + 50) / 100);
         let max_len = *lengths.last().unwrap();
         Ok(Self {
             wake,

@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import math
 import struct
 from dataclasses import dataclass
 
@@ -18,6 +17,7 @@ MIN_FRAMES = 20
 MAX_FRAMES = 300
 MAX_BYTES = HEADER.size + MAX_METADATA + MAX_FRAMES * DIMS + 32
 MAX_DISTANCE = 254 ** 2 / 64
+METADATA_FIELDS = {"phrase", "locale", "phones", "generator"}
 
 
 def check_threshold(value):
@@ -26,24 +26,23 @@ def check_threshold(value):
     return value
 
 
-def _json_integer(token):
-    if not math.isfinite(float(token)):
-        raise ValueError("invalid .wake metadata number")
-    return int(token)
-
-
 def _metadata_object(pairs):
-    json.dumps(pairs, ensure_ascii=False, allow_nan=False).encode("utf-8")
-    return dict(pairs)
+    meta = dict(pairs)
+    if (len(pairs) != len(METADATA_FIELDS) or meta.keys() != METADATA_FIELDS
+            or not all(isinstance(value, str) for value in meta.values())
+            or not meta["phrase"].strip() or meta["locale"] != "en-US"):
+        raise ValueError("invalid .wake metadata")
+    for value in meta.values():
+        value.encode("utf-8")
+    return meta
 
 
 def _decode_metadata(data):
-    meta = json.loads(data.decode("utf-8"), object_pairs_hook=_metadata_object,
-                      parse_int=_json_integer)
-    if (not isinstance(meta, dict) or not isinstance(meta.get("phrase"), str)
-            or not meta["phrase"].strip() or meta.get("locale") != "en-US"
-            or not isinstance(meta.get("phones"), str)
-            or not isinstance(meta.get("generator"), str)):
+    try:
+        meta = json.loads(data.decode("utf-8"), object_pairs_hook=_metadata_object)
+    except RecursionError as error:
+        raise ValueError("invalid .wake metadata") from error
+    if not isinstance(meta, dict):
         raise ValueError("invalid .wake metadata")
     return meta
 
@@ -55,14 +54,16 @@ class Wake:
     threshold: float
 
     def encode(self):
-        meta = json.dumps(self.metadata, sort_keys=True, ensure_ascii=False,
-                          separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if not isinstance(self.metadata, dict):
+            raise ValueError("invalid .wake metadata")
+        fields = _metadata_object(self.metadata.items())
+        meta = json.dumps(fields, sort_keys=True, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8")
         count = len(self.template)
         if (self.template.shape != (count, DIMS) or self.template.dtype != np.int8
                 or not MIN_FRAMES <= count <= MAX_FRAMES or len(meta) > MAX_METADATA
                 or np.any(self.template == -128)):
             raise ValueError("invalid template dimensions or metadata size")
-        _decode_metadata(meta)
         data = HEADER.pack(MAGIC, VERSION, DIMS, FRAME, HOP, count, RATE,
                            check_threshold(self.threshold)) + meta + self.template.tobytes()
         return data + hashlib.sha256(data).digest()

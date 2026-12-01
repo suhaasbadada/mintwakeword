@@ -53,7 +53,7 @@ class Detector:
         self.wake = wake
         self.threshold = wake.threshold if threshold is None else check_threshold(threshold)
         m = len(wake.template)
-        self._lengths = sorted({(m*r + 50)//100 for r in (70, 85, 100, 115, 130, 145)})
+        self._lengths = tuple((m*r + 50)//100 for r in (70, 85, 100, 115, 130, 145))
         self._pending = bytearray()
         self._history = np.empty((0, DIMS))
         self._energy = np.empty(0)
