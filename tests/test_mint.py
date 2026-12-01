@@ -216,14 +216,16 @@ class CoreTests(unittest.TestCase):
                                       "false_accept_fraction": 0.5, "false_wakes": 2,
                                       "negative_hours": (0.1 + 1.75) / 3600, "threshold": 0.0})
 
-    def test_wav_replay_uses_stored_threshold(self):
+    def test_detection_commands_use_stored_threshold(self):
         fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
         pcm = b"\x00\x10" * 3200
+        mic_block = struct.pack("=h", 4096) * 800
         template = bytes([16]) * 240
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp)
-            recording, silence = root / "constant.wav", root / "silent.wav"
-            recording.write_bytes(wav_bytes(len(pcm), fmt, pcm))
+            recording, negative, silence = (root / name for name in ("constant.wav", "neg.wav", "silent.wav"))
+            for clip in (recording, negative):
+                clip.write_bytes(wav_bytes(len(pcm), fmt, pcm))
             silence.write_bytes(wav_bytes(len(pcm), fmt))
             for threshold, wakes in ((3.0, 0), (5.0, 1)):
                 with self.subTest(threshold=threshold):
@@ -240,6 +242,23 @@ class CoreTests(unittest.TestCase):
                         report = json.loads(native.stdout)
                         self.assertEqual(report["best_distance"], 4.0)
                         self.assertEqual([event["distance"] for event in report["events"]], [4.0] * wakes)
+
+                    stream = MagicMock()
+                    stream.__enter__.return_value.read.side_effect = [(mic_block, False)] * 4 + [KeyboardInterrupt]
+                    audio = SimpleNamespace(RawInputStream=MagicMock(return_value=stream), PortAudioError=OSError)
+                    stdout = io.StringIO()
+                    with (patch.dict(sys.modules, sounddevice=audio), redirect_stdout(stdout),
+                          redirect_stderr(io.StringIO())):
+                        self.assertEqual(main(["listen", str(package)]), 0)
+                    self.assertEqual([json.loads(line)["distance"] for line in stdout.getvalue().splitlines()],
+                                     [4.0] * wakes)
+
+                    metrics = json.loads(cli("evaluate", package, "--positive", recording,
+                                             "--negative", negative).stdout)
+                    self.assertEqual(metrics["threshold"], threshold)
+                    self.assertEqual(metrics["missed_positive_clips"], 1 - wakes)
+                    self.assertEqual(metrics["false_accept_fraction"], wakes)
+                    self.assertEqual(metrics["false_wakes"], wakes)
             override = json.loads(cli("evaluate", root / "3.0.wake", "--positive", recording,
                                       "--negative", silence, "--threshold", "5").stdout)
             self.assertEqual((override["threshold"], override["missed_positive_clips"]), (5.0, 0))
@@ -594,6 +613,31 @@ class CoreTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("flite"), "requires Flite 2.2")
 class EndToEnd(unittest.TestCase):
+    def test_generate_uses_requested_pronunciation(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            path = Path(temp)
+            templates = []
+            for i, phones in enumerate(("hh ey n ow v ax", "v y uw g l ae s")):
+                with self.subTest(phones=phones):
+                    package, single = path / f"{i}.wake", path / f"{i}-single.wake"
+                    demo, reference = path / f"{i}.wav", path / f"{i}-flite.wav"
+                    options = ("generate", "Hey Nova", "--phones", phones)
+                    cli(*options, "-o", package, "--reference-wav", demo)
+                    cli(*options, "-o", single)
+                    subprocess.run(["flite", "-voice", "kal16", "-p", phones, "-o", str(reference)],
+                                   capture_output=True, timeout=10, check=True)
+                    with wave.open(str(demo), "rb") as wav:
+                        actual = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+                    with wave.open(str(reference), "rb") as wav:
+                        raw = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+                    start = int(np.argmax(abs(raw.astype(np.int32))) - np.argmax(abs(actual.astype(np.int32))))
+                    self.assertGreaterEqual(start, 0)
+                    np.testing.assert_array_equal(actual, raw[start:start + len(actual)])
+                    self.assertEqual(package.read_bytes(), single.read_bytes())
+                    templates.append(Wake.load(package).template)
+            if len(templates) == 2:
+                self.assertFalse(np.array_equal(*templates))
+
     def test_generate_replay_and_evaluate(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             path = Path(temp)
