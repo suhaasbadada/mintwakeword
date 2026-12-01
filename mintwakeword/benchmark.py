@@ -141,20 +141,24 @@ def _summary(rows):
                 false_wakes_per_hour_upper_95=upper_95(false_wakes, hours))
 
 
-def _pilot_coverage(rows, target):
+def pilot_prompts(target):
     target = _prompt(target)
     if target not in PILOT_RIVALS:
         raise ValueError(f"pilot phrase must be one of: {', '.join(PILOT_RIVALS)}")
     rivals = PILOT_RIVALS[target]
-    positives = {target, f"{target} {PILOT_COMMAND}"}
-    negatives = {*rivals, f"{rivals[0]} {PILOT_COMMAND}"}
-    for kind, expected in (("positive", positives), ("near_miss", negatives)):
+    return {"positive": (target, f"{target} {PILOT_COMMAND}"),
+            "near_miss": (*rivals, f"{rivals[0]} {PILOT_COMMAND}")}
+
+
+def _pilot_coverage(rows, target):
+    for kind, listed in pilot_prompts(target).items():
+        expected = set(listed)
         prompts = {spoken for _, _, label, _, _, spoken in rows if label == kind}
         if prompts - expected:
             raise ValueError(f"pilot {kind} rows require a listed spoken prompt")
         if missing := expected - prompts:
             raise ValueError(f"missing pilot {kind} prompts: {', '.join(sorted(missing))}")
-    return target
+    return _prompt(target)
 
 
 def pilot_gate(report):

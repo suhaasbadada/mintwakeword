@@ -245,3 +245,16 @@ The extra hits and false accepts relative to the cascade were all Mycroft. A str
 4. Proposed pilot gate: ≤15% misses and a 95% upper bound ≤0.5 false wakes/hour at one locked operating point, p95 phrase-end latency ≤500 ms on target hardware. Report counts and uncertainty separately for each claimed accent group; do not hide a failing group in a pooled average or claim support for unsampled accents. If no setting meets both accuracy criteria, compare a small deterministic bank of pronunciation variants with a fixed acoustic-model keyphrase detector on the same split. Recalibrate any template bank as a unit: trying more variants also increases chances for false wakes. Do not train a model per phrase or present synthetic self-matches as human accuracy.
 
 Add `--gate` to either annotated replay command with `--split test --pilot`. It prints a JSON checklist and exits 1 if any numeric check fails. Per target, the replay needs at least 30 positive annotations and 20 hours of background audio, with ≤15% misses, a 95% upper bound of ≤0.5 false wakes/hour, and p95 replay emission delay ≤500 ms. Thirty positives is a smoke-test guard, not a statistical sample-size recommendation. The gate cannot verify consent, human speech, representative coverage, partially duplicated background audio, or target hardware latency. Review near-miss and accent-group results separately and measure latency on the actual device before shipping.
+
+### Prepare the human pilot
+
+From the repository root, create a **new private directory outside the repo** and assign pseudonymous speaker IDs before recording. Use each person in only one split. Repeat the flags for additional speakers:
+
+```sh
+uv run --locked python -m experiments.human_pilot_plan ~/mintwakeword-private-pilot \
+  --dev-speaker dev-a \
+  --test-speaker test-a --test-speaker test-b --test-speaker test-c \
+  --test-speaker test-d --test-speaker test-e --takes 3
+```
+
+This schedules 30 positive test clips per target; it is an example minimum, not a representative speaker sample. Use each participant's prompt sheet to record separate clips. Obtain consent before recording, add the actual phrase-end timestamp to each positive row's `ends_s` array, and append independently sourced `background` rows with the appropriate split. Keep the audio, speaker mapping, and manifests private. No model runs while collecting these clips, and the planner does not create wake packages, train a detector, or enroll users. Its manifest templates deliberately fail validation until recordings and annotations are present.

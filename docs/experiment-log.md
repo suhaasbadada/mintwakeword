@@ -39,3 +39,5 @@ These are historical smoke checks, not measurements of human accuracy and not ch
 ## Next evaluation milestone
 
 Run the fixed shared-model baseline on consented Neo, Mycroft, Copernicus, and Nova speech, including near misses and continuous background audio. The [numeric pilot gate](evaluation.md#next-accuracy-gate) now reports insufficient evidence separately for each metric. No human pilot has been run for these phrases.
+
+The [pilot planner](evaluation.md#prepare-the-human-pilot) produces private, shuffled prompt sheets and benchmark templates. Tests exercise the generated manifest format and verify that missing annotations and overlapping speaker IDs are rejected. This is evaluation infrastructure, not a detector change or an accuracy result.
