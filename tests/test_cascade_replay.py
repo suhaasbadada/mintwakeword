@@ -1,9 +1,22 @@
 import unittest
 
-from experiments.cascade_replay import Trial, compare
+import numpy as np
+
+from experiments.cascade_replay import Trial, candidate_window, compare
 
 
 class CascadeReplayTest(unittest.TestCase):
+    def test_candidate_window_excludes_future_samples(self):
+        samples = np.arange(32000)
+        event = dict(emitted_s=1.25, token_times_s=[.5, 1.125])
+        np.testing.assert_array_equal(candidate_window(samples, event), samples[4800:20000])
+
+    def test_invalid_timing_falls_back_to_audio_available_at_emission(self):
+        samples = np.arange(32000)
+        for times in ([], [.75, .5], [float('nan')], [1.5]):
+            event = dict(emitted_s=1., token_times_s=times)
+            np.testing.assert_array_equal(candidate_window(samples, event), samples[:16000])
+
     def test_external_calibration_rejects_speaker_overlap(self):
         test = Trial('Neo', 'A', True, False, True, 2.)
         with self.assertRaisesRegex(ValueError, 'disjoint'):

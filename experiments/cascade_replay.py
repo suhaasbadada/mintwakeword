@@ -10,6 +10,7 @@ from pathlib import Path
 from experiments.contrastive_replay import Detector, emissions, scores
 from experiments.frozen_replay import open_spotter, replay
 from experiments.phoneme_replay import audio
+from mintwakeword.audio import RATE
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,19 @@ def compare(trials, *, calibration=None):
     return dict(result)
 
 
-def collect(model, manifest, detector):
+def candidate_window(samples, event):
+    """Use only real audio available by the first candidate's emission."""
+    end = min(len(samples), math.floor(event['emitted_s'] * RATE))
+    times = event.get('token_times_s', [])
+    if (not times or not all(math.isfinite(t) and 0 <= t <= end / RATE for t in times)
+            or any(a > b for a, b in zip(times, times[1:]))):
+        return samples[:end]
+    left = max(0, math.floor((times[0] - .20) * RATE))
+    right = min(end, math.ceil((times[-1] + .25) * RATE))
+    return samples[left:right] if right - left >= RATE // 5 else samples[:end]
+
+
+def collect(model, manifest, detector, *, window='clip'):
     data = json.loads(manifest.read_text())
     trials = []
     for phrase, spec in data['phrases'].items():
@@ -63,12 +76,18 @@ def collect(model, manifest, detector):
                 path = manifest.parent / row['wav']
                 score = None
                 short = bool(replay(narrow, path)['events'])
-                broad = bool(replay(wide, path)['events'])
+                candidates = replay(wide, path, include_timestamps=window == 'candidate')['events']
+                broad = bool(candidates)
                 # Calibration uses all negative clips. At test time only extra
                 # wide-beam candidates would need the second encoder.
                 if not row['positive'] or (broad and not short):
-                    probs, blank = emissions(detector, audio(path))
-                    score = scores(probs, targets, rivals, blank=blank)['contrast'] / len(targets[0])
+                    samples = audio(path)
+                    if window == 'candidate' and broad:
+                        samples = candidate_window(samples, candidates[0])
+                    score = -math.inf
+                    if len(samples) >= RATE // 5:
+                        probs, blank = emissions(detector, samples)
+                        score = scores(probs, targets, rivals, blank=blank)['contrast'] / len(targets[0])
                 trials.append(Trial(phrase, row['speaker'], row['positive'], short, broad, score))
     return trials
 
@@ -78,10 +97,11 @@ def main():
     parser.add_argument('model', type=Path)
     parser.add_argument('manifest', type=Path)
     parser.add_argument('--calibration', type=Path, help='separate manifest with disjoint speaker IDs')
+    parser.add_argument('--window', choices=('clip', 'candidate'), default='clip')
     args = parser.parse_args()
     detector = Detector()
-    calibration = collect(args.model, args.calibration, detector) if args.calibration else None
-    trials = collect(args.model, args.manifest, detector)
+    calibration = collect(args.model, args.calibration, detector, window=args.window) if args.calibration else None
+    trials = collect(args.model, args.manifest, detector, window=args.window)
     print(json.dumps(compare(trials, calibration=calibration), indent=2, sort_keys=True))
 
 

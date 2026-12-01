@@ -18,7 +18,7 @@ CHUNK = RATE // 10
 TAIL = RATE // 2
 
 
-def replay(spotter, path):
+def replay(spotter, path, *, include_timestamps=False):
     stream = spotter.create_stream()
     events = []
     delivered = 0
@@ -32,6 +32,10 @@ def replay(spotter, path):
             if phrase := spotter.get_result(stream):
                 events.append(dict(phrase=phrase, emitted_s=delivered / RATE,
                                    in_padding=delivered > count))
+                if include_timestamps and len(events) == 1:
+                    # Only the first event is used by the clip verifier. Stream
+                    # reset may change the timestamp origin for later events.
+                    events[0]['token_times_s'] = list(spotter.timestamps(stream))
                 spotter.reset_stream(stream)
 
     with path.open("rb") as wav:

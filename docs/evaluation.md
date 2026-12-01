@@ -220,6 +220,12 @@ On the 102-trial synthetic corpus, the cascade detected **18/24 targets vs. 13/2
 
 In a second check, generate isolated utterances with `synthetic_pilot --isolated --voice Moira --voice Rishi --voice Tessa` and pass the original corpus via `cascade_replay --calibration`. The test kept those three voices out of calibration. The cascade improved hits from **6/12 to 7/12**, but false accepts rose from **1/39 to 2/39**. Copernicus gained one hit with no additional false accepts; Mycroft introduced a false accept without a gain in hits. The narrower improvement did not transfer at the same false-accept count, so do not ship the cascade on this evidence.
 
+### Verification using only audio available at candidate time
+
+`cascade_replay --window candidate` uses the first wide-search event's token timestamps, with 200 ms of left context and 250 ms of right context. The verifier never sees samples beyond the decoder's emission or artificial EOF padding. If timestamps are unavailable, invalid, or leave a window shorter than 200 ms, it uses the real audio prefix available at emission. Calibration negatives without a candidate retain their whole-clip score. This compares two replay policies; it does not isolate the effect of cropping from recalibration.
+
+Repeat the cascade commands above with `--window candidate`, both on the 102-trial development corpus and on the separate three-voice corpus with `--calibration`. Against whole-clip verification, the candidate window went from **18/24 to 17/24 hits**, both with **2/78 false accepts**; the additional miss was Copernicus. On separate voices both verification policies yielded **7/12 hits and 2/39 false accepts**. Cropping did not improve this detector on either synthetic replay, but timestamped verification removes the whole-clip verifier's access to future speech on actual candidates. Keep it as a research path; neither policy is deployed or validated on continuous human audio.
+
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
