@@ -129,11 +129,13 @@ class Detector:
 
 
 def scan_wav(wake, path):
+    """Replay a WAV file using the package's stored threshold."""
     with open(path, "rb") as wav:
         return scan_wav_stream(wake, wav)
 
 
 def scan_wav_stream(wake, wav, threshold=None):
+    """Replay an open, seekable WAV; default to the package threshold."""
     detector = Detector(wake, threshold)
     events = []
     remaining = wav_samples(wav)

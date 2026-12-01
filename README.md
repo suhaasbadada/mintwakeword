@@ -8,7 +8,7 @@ Generate a tiny `.wake` file from a phrase and explicit pronunciation, then dete
 
 ## Try it
 
-Use `uv` with Python 3.11–3.13 and install Flite 2.2 with `kal16` available (`brew install flite` on macOS, or `sudo apt install flite` on Ubuntu 24.04). For the Rust replay command, use a current stable Rust toolchain. The Rust runtime needs neither Python nor Flite; Flite is only used to generate packages.
+Run these commands from the repository root. Use [`uv`](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.11–3.13 and install Flite 2.2 on `PATH` with `kal16` available (`brew install flite` on macOS, or `sudo apt install flite` on Ubuntu 24.04). For the Rust replay command, use a current stable Rust toolchain. The Rust runtime needs neither Python nor Flite; Flite is only used to generate packages.
 
 ```sh
 uv sync --locked
@@ -20,7 +20,7 @@ cargo run --locked --release --manifest-path rust/Cargo.toml -- hey_nova.wake re
 
 Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. See the [evaluation notes](docs/evaluation.md) for the example's size and the tuned pilot setup.
 
-If you request `--reference-wav`, give it a different file from the package output. Paired generation prepares both outputs in memory and updates existing files in place using their existing write permissions. It does not create files through dangling symlinks. If opening one destination fails after the other was created, an empty file can remain. An interruption or write failure can still leave an unmatched pair.
+If you request `--reference-wav`, use two distinct regular files for the outputs. Paired generation prepares both outputs in memory and updates existing files in place using their existing write permissions. It does not create files through dangling symlinks. If opening one destination fails after the other was created, an empty file can remain. An interruption or write failure can still leave an unmatched pair.
 
 To try your own recording, convert it to classic mono, 16 kHz PCM16 WAV (not WAV extensible), then pass it to `detect`:
 
@@ -38,13 +38,12 @@ uv sync --locked --extra mic
 uv run --no-sync mintwakeword listen hey_nova.wake
 ```
 
-Listen mode emits a JSON line per wake and stops on overflow instead of silently dropping audio. Detection distance is **lower-is-better**, not a probability. Python `detect` and `listen` and Rust replay use the package's stored threshold. Use `evaluate --threshold` to try another threshold without changing the package, or `generate --threshold` to store a different threshold. Higher thresholds increase sensitivity and can increase false wakes. `generate` stores `2.0` by default, a smoke-test setting rather than a recommended operating point for human speech.
+Listen mode emits a JSON line per wake and stops on overflow instead of silently dropping audio. Detection distance is **lower-is-better**, not a probability. Python `detect` and `listen` and Rust replay use the package's stored threshold. Use `generate --threshold` to store a different threshold, or see [labeled replay](docs/evaluation.md#labeled-replay) to try one without regenerating. Higher thresholds increase sensitivity and can increase false wakes. `generate` stores `2.0` by default, a smoke-test setting rather than a recommended operating point for human speech.
 
 ## Build and integrate
 
 - Python: `uv run --locked python -W error -m unittest discover -s tests -v`.
 - Rust: `cargo test --locked --manifest-path rust/Cargo.toml`.
 - Both runtimes accept the same versioned [.wake artifact](docs/format.md). Application code supplies PCM and receives events; synthesis is not part of runtime. Native mobile, browser, and microcontroller bindings are not shipped or verified.
-- See [labeled replay](docs/evaluation.md#labeled-replay) for how to measure clip misses and false accepts.
 
 If you try it, [tell us what you found](https://github.com/suhaasbadada/mintwakeword/issues/new): your phrase, device, and whether it missed or woke by mistake. Please don’t post private recordings. Star the repo if you’d like to follow the project.

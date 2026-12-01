@@ -20,6 +20,8 @@ uv run mintwakeword evaluate hey_nova.wake --positive nova.wav --negative speech
 
 Repeat either flag to add clips. At least one nonempty WAV is required for each label, and each input must be a distinct file across both labels. Each clip starts with a fresh detector. A positive clip is missed if it produces no wake; a negative clip is falsely accepted if it produces at least one. The report also counts every wake on negative clips and sums their duration as `negative_hours`. These are clip-based results, not an always-on false-wakes/hour measurement.
 
+`evaluate` uses the package's stored threshold by default. Pass `--threshold` to try a different threshold on both sets of clips without changing the package.
+
 ## Next accuracy gate
 
 1. Record `Hey Nova` and near misses (`Hey Noah`, `Hey Nora`, `Nova`) from consenting speakers. Include multiple English accent groups, different devices and distances, and the phrase embedded in a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.

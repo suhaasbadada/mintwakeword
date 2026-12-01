@@ -16,7 +16,7 @@ All integers and floating-point values are little-endian. There is one template 
 | end minus 32 minus `M*12` | `M*12` | Row-major signed 8-bit feature values, range −127…127 |
 | end minus 32 | 32 | Raw SHA-256 digest of all preceding bytes; integrity check, not authentication |
 
-The metadata ends where the template begins; no padding is allowed. The compiler writes JSON with keys sorted, no whitespace between tokens, and the phrase normalized to NFC. Byte reproducibility is scoped to identical input, Flite 2.2 build and voice, NumPy 2.2.6, and compiler environment. Do not assume identical generation on all architectures: synthesis and the FFT are floating point. The packaged template bytes are portable independently of synthesis.
+The metadata ends where the template begins. JSON whitespace is allowed within the metadata field, but there is no separate padding field. The compiler writes compact JSON with keys sorted and the phrase normalized to NFC. Byte reproducibility is scoped to identical input, Flite 2.2 build and voice, NumPy 2.2.6, and compiler environment. Do not assume identical generation on all architectures: synthesis and the FFT are floating point. The packaged template bytes are portable independently of synthesis.
 
 ## Detector semantics
 

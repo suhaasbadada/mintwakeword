@@ -58,8 +58,9 @@ impl Dtw {
     }
 }
 
-/// Streaming mono 16 kHz PCM16 detector. Chunk boundaries do not affect scores
-/// or event emission timestamps. Call [`finish`](Self::finish) at end of input.
+/// Streaming detector for mono 16 kHz little-endian PCM16 bytes. Chunks must
+/// contain whole samples; their boundaries do not affect scores or emission
+/// timestamps. Call [`finish`](Self::finish) at end of input.
 pub struct Detector<'a> {
     wake: &'a Wake,
     lengths: [usize; 6],
