@@ -24,6 +24,7 @@ This is the index of measured work, including negative results. [Evaluation](eva
 | Full LibriSpeech dev-clean, Copernicus | Separate runs at beam widths 4 and 12 completed the same 97 chapter streams from 40 readers. Each observed zero false wakes over 5.388 hours; 95% upper bound 0.556/hour. | Below the exposure minimum, above the false-wake bound, and no recall measurement. No live change. |
 | [Human Hey Computer replay](#human-hey-computer-replay) | Public-domain `Hey Computer` and `Computer` recordings: both beam widths hit 10/10 targets and accepted 0/10 prefix omissions. Both observed zero wakes on the same 31.87 minutes of LibriSpeech. | No gain from wider search on these clips. Single-contributor smoke test for a different phrase, not pilot or release evidence. |
 | [Finer audio delivery on human wakes](#finer-audio-delivery-on-human-wakes) | With beam 4 unchanged, 20 ms instead of 100 ms blocks emitted 40–60 ms earlier on each of the same 10 human target clips. Neither cadence missed a target, accepted a prefix omission, or woke on the matched background. | Replay delivery improvement only. No measured recall gain or end-to-end latency claim; leave live settings unchanged. |
+| [Wider search on public Athena wakes](#wider-search-on-public-athena-wakes) | Beam 12 raised observed clip hits from 244/472 to 307/472. Both beams accepted 0/223 Amelia clips and observed zero wakes on the matched 31.87 minutes of LibriSpeech. | A human recall gain on this single-word corpus, but recall remains low and the controls are too narrow for a release decision. |
 
 ### Local preview engineering checks
 
@@ -106,6 +107,76 @@ jq -s 'group_by(.wav) | map(select(length == 2 and all(.[]; (.events | length) =
   (.[1].events[0].emitted_s - .[0].events[0].emitted_s) * 1000 | round) |
   group_by(.) | map({delta_ms: .[0], clips: length})' \
   "$scratch/cadence-100.jsonl" "$scratch/cadence-20.jsonl"
+```
+
+## Wider search on public Athena wakes
+
+Does the wider beam recover human wakes on a corpus where the baseline misses, unlike the earlier `Hey Computer` replay? Compare beam 4 to beam 12 on `Athena` without changing the [pinned INT8 GigaSpeech model](evaluation.md#frozen-model-replay-experiment), threshold (0.25), boost (1.0), trailing blanks (one), chunk size (100 ms), or silence tail (500 ms). Neither set of clips was used to tune the operating points for this comparison.
+
+Use the English WAVs named in the [Athena grant](https://github.com/MycroftAI/Precise-Community-Data/blob/4854e39b7f8c0e14d387d4e135aa10486f5158bf/licenses/license-20190801-el-tocino.txt) and [Amelia grant](https://github.com/MycroftAI/Precise-Community-Data/blob/4854e39b7f8c0e14d387d4e135aa10486f5158bf/licenses/license-20191118-amelia.txt), both public-domain dedications. All 705 inputs are 16 kHz mono 16-bit PCM. Collapse ten exact PCM duplicate pairs in Athena; there are no exact duplicates within Amelia or across labels. `Amelia` is a rough phonetic control: it shares an initial unstressed vowel in common pronunciations, a stressed /i/ and a final unstressed vowel, but differs in consonants and syllable structure. It does not stand in for a set of close substitutions. The [Amelia submission](https://github.com/MycroftAI/Precise-Community-Data/commit/68cd7e89f8fe3bab8edd63ff898de263c580bd92) describes eight speakers, but neither set provides clip-level speaker/session assignments. The Athena target clips and Amelia negatives come from different collections, so phrase and recording conditions may be confounded.
+
+| Beam | Athena clip hits | Amelia false accepts | Background false wakes | One-sided 95% background upper bound |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 244/472 (51.7%) | 0/223 | 0 in 1,911.990 s | 5.64/hour |
+| 12 | 307/472 (65.0%) | 0/223 | 0 in 1,911.990 s | 5.64/hour |
+
+On Apple silicon in offline Python replay, beam 12 recovered 65 clips beam 4 missed, lost two hits, and left 163 clips missed by both. On the 242 shared hits, the first event's audio offset was unchanged on 240 clips and 300 or 400 ms earlier on one clip each. That is a paired offset difference, not absolute phrase-end latency: there are no verified phrase-end timestamps, and decode wall time was not measured. Background is the same eight LibriSpeech chapters as in the earlier tests; do not pool exposure. This is a real improvement on one non-pilot phrase, not a release gate pass or a reason to change the live beam. The comparison does not establish speaker-disjoint recall, adequate false-wake exposure, or browser timing.
+
+From the repository root, set `model` and `libri` as in the [Hey Computer recipe](#human-hey-computer-replay), then run:
+
+```sh
+set -eu
+scratch=$(mktemp -d)
+rev=4854e39b7f8c0e14d387d4e135aa10486f5158bf
+base="https://raw.githubusercontent.com/MycroftAI/Precise-Community-Data/$rev"
+mkdir "$scratch/clips"
+curl -fsSL "$base/licenses/license-20190801-el-tocino.txt" -o "$scratch/athena.txt"
+curl -fsSL "$base/licenses/license-20191118-amelia.txt" -o "$scratch/amelia.txt"
+grep -E '^athena-en-[0-9a-f-]+\.wav$' "$scratch/athena.txt" | sed 's@^@athena/en/@' > "$scratch/paths.txt"
+grep -E '^amelia/en/amelia-[0-9a-f-]+\.wav$' "$scratch/amelia.txt" >> "$scratch/paths.txt"
+test "$(grep -c '^athena/' "$scratch/paths.txt")" -eq 482
+test "$(grep -c '^amelia/' "$scratch/paths.txt")" -eq 223
+export scratch base
+xargs -P 8 -n 1 sh -ec 'curl --retry 2 -fsSL "$base/$1" -o "$scratch/clips/${1##*/}"' _ < "$scratch/paths.txt"
+uv run --locked --with soundfile==0.13.1 python -m experiments.librispeech_background \
+  "$libri" "$scratch/background" --first-speakers 8
+for beam in 4 12; do
+  uv run --locked --offline --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase Athena --beam "$beam" \
+    "$scratch"/clips/*.wav > "$scratch/beam-$beam.jsonl"
+  uv run --locked --offline --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase Athena --beam "$beam" \
+    --manifest "$scratch/background/manifest.json" --split test
+done
+python3 - "$scratch" <<'PY'
+from collections import Counter
+from pathlib import Path
+import hashlib, json, sys, wave
+
+root = Path(sys.argv[1])
+events = {}
+for beam in (4, 12):
+    with (root / f'beam-{beam}.jsonl').open() as lines:
+        events[beam] = {Path(r['wav']).name: r['events'] for r in map(json.loads, lines)}
+seen = {}
+counts = Counter()
+deltas_ms = Counter()
+for path in sorted((root / 'clips').glob('*.wav')):
+    label = path.name.split('-')[0]
+    with wave.open(str(path)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
+        digest = hashlib.sha256(wav.readframes(wav.getnframes())).digest()
+    if digest in seen:
+        assert seen[digest] == label, 'same PCM under two labels'
+        continue
+    seen[digest] = label
+    a, b = (events[beam][path.name] for beam in (4, 12))
+    counts[label, bool(a), bool(b)] += 1
+    if label == 'athena' and a and b:
+        deltas_ms[round(1000 * (b[0]['emitted_s'] - a[0]['emitted_s']))] += 1
+print('label, beam 4 hit, beam 12 hit:', sorted(counts.items()))
+print('shared-hit delta (ms) and clip count:', sorted(deltas_ms.items()))
+PY
 ```
 
 ## How to add an experiment
