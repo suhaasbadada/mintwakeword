@@ -14,11 +14,14 @@ from mintwakeword.audio import RATE, read_pcm, wav_samples
 from mintwakeword.benchmark import pilot_gate, run as benchmark
 
 
-CHUNK = RATE // 10
+CHUNK_MS = 100
 TAIL = RATE // 2
 
 
-def replay(spotter, path, *, include_timestamps=False):
+def replay(spotter, path, *, include_timestamps=False, chunk_ms=CHUNK_MS):
+    if not isinstance(chunk_ms, int) or not 10 <= chunk_ms <= 100:
+        raise ValueError('use an integer chunk duration of 10–100 ms')
+    chunk = RATE * chunk_ms // 1000
     stream = spotter.create_stream()
     events = []
     delivered = 0
@@ -43,11 +46,11 @@ def replay(spotter, path, *, include_timestamps=False):
         if not count:
             raise ValueError(f"empty recording: {path}")
         while remaining:
-            n = min(CHUNK, remaining)
+            n = min(chunk, remaining)
             feed(np.frombuffer(read_pcm(wav, n), dtype="<i2").astype(np.float32) / 32768)
             remaining -= n
-    for _ in range(TAIL // CHUNK):
-        feed(np.zeros(CHUNK, dtype=np.float32))
+    for offset in range(0, TAIL, chunk):
+        feed(np.zeros(min(chunk, TAIL - offset), dtype=np.float32))
     return dict(wav=str(path), duration_s=count / RATE, events=events)
 
 
@@ -95,12 +98,15 @@ def main():
     parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
     parser.add_argument("--beam", type=int, default=4, help="maximum active decoder paths")
     parser.add_argument("--boost", type=float, default=1.0, help="keyword search bias")
+    parser.add_argument('--chunk-ms', type=int, default=CHUNK_MS, help='audio delivery cadence (10–100 ms)')
     parser.add_argument("wavs", type=Path, nargs="*")
     args = parser.parse_args()
     if args.gate and (not args.manifest or not args.pilot or args.split != 'test'):
         parser.error('--gate requires --manifest, --split test and --pilot')
     if not 1 <= args.beam <= 64 or not math.isfinite(args.boost) or not 0 <= args.boost <= 8:
         parser.error("use a beam of 1–64 and a finite keyword boost of 0–8")
+    if not 10 <= args.chunk_ms <= 100:
+        parser.error('--chunk-ms must be between 10 and 100')
     if args.manifest is not None:
         if args.wavs or not args.split or len(args.phrase) != 1:
             parser.error("manifest replay takes --split, exactly one --phrase, and no WAV arguments")
@@ -111,13 +117,13 @@ def main():
         with open_spotter(args.model, phrases, beam=args.beam, boost=args.boost) as spotter:
             if args.manifest is not None:
                 def replay_annotated(path):
-                    clip = replay(spotter, path)
+                    clip = replay(spotter, path, chunk_ms=args.chunk_ms)
                     return clip['duration_s'], (event['emitted_s'] for event in clip['events'])
 
                 result = benchmark(args.manifest, args.split, replay_annotated,
                                    pilot_target=phrases[0] if args.pilot else None)
                 result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=0.25,
-                              beam=args.beam, boost=args.boost, chunk_s=CHUNK / RATE, padding_s=TAIL / RATE)
+                              beam=args.beam, boost=args.boost, chunk_s=args.chunk_ms / 1000, padding_s=TAIL / RATE)
                 if args.gate:
                     result['pilot_gate'] = pilot_gate(result)
                 print(json.dumps(result, indent=2, sort_keys=True))
@@ -125,7 +131,7 @@ def main():
                     parser.exit(1)
                 return
             for path in args.wavs:
-                print(json.dumps(replay(spotter, path)))
+                print(json.dumps(replay(spotter, path, chunk_ms=args.chunk_ms)))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"frozen replay: {exc}\n")
 

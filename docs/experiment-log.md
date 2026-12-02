@@ -23,6 +23,7 @@ This is the index of measured work, including negative results. [Evaluation](eva
 | Eight-reader LibriSpeech background | Replay the first numbered chapter of each of eight dev-clean readers against the same phrases and beam widths. Zero observed wakes in 31.87 minutes per configuration; 95% upper bound 5.64/hour. | Larger smoke check, not a release pass. The full split timed out; do not pool overlapping clips with the earlier sample. |
 | Full LibriSpeech dev-clean, Copernicus | Separate runs at beam widths 4 and 12 completed the same 97 chapter streams from 40 readers. Each observed zero false wakes over 5.388 hours; 95% upper bound 0.556/hour. | Below the exposure minimum, above the false-wake bound, and no recall measurement. No live change. |
 | [Human Hey Computer replay](#human-hey-computer-replay) | Public-domain `Hey Computer` and `Computer` recordings: both beam widths hit 10/10 targets and accepted 0/10 prefix omissions. Both observed zero wakes on the same 31.87 minutes of LibriSpeech. | No gain from wider search on these clips. Single-contributor smoke test for a different phrase, not pilot or release evidence. |
+| [Finer audio delivery on human wakes](#finer-audio-delivery-on-human-wakes) | With beam 4 unchanged, 20 ms instead of 100 ms blocks emitted 40–60 ms earlier on each of the same 10 human target clips. Neither cadence missed a target, accepted a prefix omission, or woke on the matched background. | Replay delivery improvement only. No measured recall gain or end-to-end latency claim; leave live settings unchanged. |
 
 ### Local preview engineering checks
 
@@ -77,6 +78,34 @@ for beam in 4 12; do
     python -m experiments.frozen_replay "$model" --phrase 'Hey Computer' --beam "$beam" \
     --manifest "$scratch/background/manifest.json" --split test
 done
+```
+
+## Finer audio delivery on human wakes
+
+Audio delivered in 100 ms blocks can make a decoded event appear later than necessary. On the same licensed human clips and same eight LibriSpeech chapter streams as the [Hey Computer replay](#human-hey-computer-replay), vary only delivery cadence (100 vs. 20 ms). Use beam 4, boost 1.0, threshold 0.25 and a fixed 500 ms silence tail. Keep the phrase and files identical on both sides.
+
+| Chunk | Target hits | Prefix-omission false accepts | Background false wakes | First event offsets from clip start |
+| --- | ---: | ---: | ---: | --- |
+| 100 ms | 10/10 | 0/10 | 0 in 1,911.990 s | 1.50 s (3), 1.80 s (7) |
+| 20 ms | 10/10 | 0/10 | 0 in 1,911.990 s | 1.44 s (3), 1.76 s (7) |
+
+Each target emitted once at both cadences. Pairing by recording, the 20 ms run emitted 60 ms earlier on three clips and 40 ms earlier on seven. Subtracting the same phrase end on both sides would cancel it, so this measures the **change in replay delay**, not absolute phrase-end delay. These timestamps are based on delivered audio, not elapsed time on the target runtime. The background upper bound remains 5.64/hour per configuration; the reused exposure cannot be pooled, and `Computer` only tests prefix omission. This does not establish a release pass or justify changing the browser cadence without on-device timing.
+
+After preparing `model` and `$scratch/{clips,background}` with the preceding recipe, replay offline using the same dependencies:
+
+```sh
+for ms in 100 20; do
+  uv run --locked --offline --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase 'Hey Computer' --chunk-ms "$ms" \
+    "$scratch"/clips/*.wav > "$scratch/cadence-$ms.jsonl"
+  uv run --locked --offline --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase 'Hey Computer' --chunk-ms "$ms" \
+    --manifest "$scratch/background/manifest.json" --split test
+done
+jq -s 'group_by(.wav) | map(select(length == 2 and all(.[]; (.events | length) == 1)) |
+  (.[1].events[0].emitted_s - .[0].events[0].emitted_s) * 1000 | round) |
+  group_by(.) | map({delta_ms: .[0], clips: length})' \
+  "$scratch/cadence-100.jsonl" "$scratch/cadence-20.jsonl"
 ```
 
 ## How to add an experiment
