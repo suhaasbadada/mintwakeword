@@ -1,6 +1,8 @@
 """Check replay delivery and timestamps without downloading the model."""
 
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 import wave
@@ -35,6 +37,19 @@ class Spotter:
         pass
 
 class FrozenReplayTests(unittest.TestCase):
+    def test_cli_rejects_invalid_threshold_before_loading_assets(self):
+        for threshold in ('0', '1.01', 'nan', 'inf'):
+            with self.subTest(threshold=threshold):
+                result = subprocess.run(
+                    [sys.executable, '-m', 'experiments.frozen_replay', 'missing-model',
+                     '--phrase', 'Athena', '--threshold', threshold, 'missing.wav'],
+                    cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('keyword threshold must be greater than 0 and at most 1', result.stderr)
+                self.assertEqual(result.stdout, '')
+
     def test_chunk_cadence_preserves_short_clip_and_exact_tail(self):
         spotter = Spotter()
         with TemporaryDirectory() as temp:

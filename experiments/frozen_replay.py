@@ -16,6 +16,7 @@ from mintwakeword.benchmark import pilot_gate, run as benchmark
 
 CHUNK_MS = 100
 TAIL = RATE // 2
+DEFAULT_THRESHOLD = 0.25
 
 
 def replay(spotter, path, *, include_timestamps=False, chunk_ms=CHUNK_MS):
@@ -55,7 +56,9 @@ def replay(spotter, path, *, include_timestamps=False, chunk_ms=CHUNK_MS):
 
 
 @contextmanager
-def open_spotter(model, phrases, *, beam=4, boost=1.0):
+def open_spotter(model, phrases, *, beam=4, boost=1.0, threshold=DEFAULT_THRESHOLD):
+    if not 0 < threshold <= 1:
+        raise ValueError('keyword threshold must be greater than 0 and at most 1')
     import sherpa_onnx
     from sentencepiece import SentencePieceProcessor
 
@@ -83,7 +86,7 @@ def open_spotter(model, phrases, *, beam=4, boost=1.0):
                                     for phrase, parts in zip(phrases, encoded, strict=True)), encoding='utf-8')
         yield sherpa_onnx.KeywordSpotter(
             tokens=str(tokens), keywords_file=str(key_path), num_threads=1,
-            keywords_threshold=0.25, max_active_paths=beam, keywords_score=boost,
+            keywords_threshold=threshold, max_active_paths=beam, keywords_score=boost,
             num_trailing_blanks=1, **{name: str(path) for name, path in components.items()},
         )
 
@@ -98,6 +101,8 @@ def main():
     parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
     parser.add_argument("--beam", type=int, default=4, help="maximum active decoder paths")
     parser.add_argument("--boost", type=float, default=1.0, help="keyword search bias")
+    parser.add_argument('--threshold', type=float, default=DEFAULT_THRESHOLD,
+                        help='keyword acceptance threshold (default: %(default)s)')
     parser.add_argument('--chunk-ms', type=int, default=CHUNK_MS, help='audio delivery cadence (10–100 ms)')
     parser.add_argument("wavs", type=Path, nargs="*")
     args = parser.parse_args()
@@ -114,7 +119,8 @@ def main():
         parser.error("supply WAV arguments, or use --manifest with --split")
     phrases = [" ".join(p.upper().split()) for p in args.phrase]
     try:
-        with open_spotter(args.model, phrases, beam=args.beam, boost=args.boost) as spotter:
+        with open_spotter(args.model, phrases, beam=args.beam, boost=args.boost,
+                          threshold=args.threshold) as spotter:
             if args.manifest is not None:
                 def replay_annotated(path):
                     clip = replay(spotter, path, chunk_ms=args.chunk_ms)
@@ -122,7 +128,7 @@ def main():
 
                 result = benchmark(args.manifest, args.split, replay_annotated,
                                    pilot_target=phrases[0] if args.pilot else None)
-                result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=0.25,
+                result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=args.threshold,
                               beam=args.beam, boost=args.boost, chunk_s=args.chunk_ms / 1000, padding_s=TAIL / RATE)
                 if args.gate:
                     result['pilot_gate'] = pilot_gate(result)

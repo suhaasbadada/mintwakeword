@@ -25,6 +25,7 @@ This is the index of measured work, including negative results. [Evaluation](eva
 | [Human Hey Computer replay](#human-hey-computer-replay) | Public-domain `Hey Computer` and `Computer` recordings: both beam widths hit 10/10 targets and accepted 0/10 prefix omissions. Both observed zero wakes on the same 31.87 minutes of LibriSpeech. | No gain from wider search on these clips. Single-contributor smoke test for a different phrase, not pilot or release evidence. |
 | [Finer audio delivery on human wakes](#finer-audio-delivery-on-human-wakes) | With beam 4 unchanged, 20 ms instead of 100 ms blocks emitted 40–60 ms earlier on each of the same 10 human target clips. Neither cadence missed a target, accepted a prefix omission, or woke on the matched background. | Replay delivery improvement only. No measured recall gain or end-to-end latency claim; leave live settings unchanged. |
 | [Wider search on public Athena wakes](#wider-search-on-public-athena-wakes) | Beam 12 raised observed clip hits from 244/472 to 307/472. Both beams accepted 0/223 Amelia clips and observed zero wakes on the matched 31.87 minutes of LibriSpeech. | A human recall gain on this single-word corpus, but recall remains low and the controls are too narrow for a release decision. |
+| [Lower acceptance threshold on public Athena wakes](#lower-acceptance-threshold-on-public-athena-wakes) | With beam 12 unchanged, lowering the threshold from 0.25 to 0.15 recovered 32 human clips without losing a hit. Neither threshold accepted Amelia or woke on the matched background. | Exploratory reuse of the Athena corpus, not a held-out result. No change to defaults. |
 
 ### Local preview engineering checks
 
@@ -176,6 +177,61 @@ for path in sorted((root / 'clips').glob('*.wav')):
         deltas_ms[round(1000 * (b[0]['emitted_s'] - a[0]['emitted_s']))] += 1
 print('label, beam 4 hit, beam 12 hit:', sorted(counts.items()))
 print('shared-hit delta (ms) and clip count:', sorted(deltas_ms.items()))
+PY
+```
+
+## Lower acceptance threshold on public Athena wakes
+
+Test whether wider search leaves usable human wake candidates below the existing acceptance threshold. Compare 0.25 with 0.15 at beam 12, with the model, boost (1.0), one trailing blank, 100 ms chunk size, and 500 ms silence tail unchanged. The inputs and exact-PCM deduplication are the same as in the [Athena beam experiment](#wider-search-on-public-athena-wakes); neither clips nor exposure are new. These are exploratory offline Python replays on Apple silicon.
+
+| Threshold | Athena clip hits | Amelia false accepts | Background false wakes | One-sided 95% background upper bound |
+| --- | ---: | ---: | ---: | ---: |
+| 0.25 | 307/472 (65.0%) | 0/223 | 0 in 1,911.990 s | 5.64/hour |
+| 0.15 | 339/472 (71.8%) | 0/223 | 0 in 1,911.990 s | 5.64/hour |
+
+The lower threshold recovered 32 clips and lost none; 133 still missed. The first delivered-audio offset was identical on all 307 shared hits. That comparison excludes the newly recovered clips, and there are no verified phrase-end annotations or measurements of runtime delay. Amelia is only a rough phonetic control. This small, reused background sample cannot rule out an increase in false-wake rate. Do not lower the live threshold on this evidence; test on independent intended wakes, closer negatives, and substantially more continuous speech first.
+
+After preparing `model`, `scratch/clips` and `scratch/background` as in the [Athena recipe](#wider-search-on-public-athena-wakes), run:
+
+```sh
+set -eu
+for threshold in 0.25 0.15; do
+  uv run --locked --offline --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase Athena --beam 12 --threshold "$threshold" \
+    "$scratch"/clips/*.wav > "$scratch/clips-$threshold.jsonl"
+  uv run --locked --offline --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase Athena --beam 12 --threshold "$threshold" \
+    --manifest "$scratch/background/manifest.json" --split test
+done
+python3 - "$scratch" <<'PY'
+from collections import Counter
+from pathlib import Path
+import hashlib, json, sys, wave
+
+root = Path(sys.argv[1])
+events = []
+for threshold in ('0.25', '0.15'):
+    with (root / f'clips-{threshold}.jsonl').open() as lines:
+        events.append({Path(r['wav']): r['events'] for r in map(json.loads, lines)})
+assert events[0].keys() == events[1].keys() and len(events[0]) == 705
+seen = {}
+counts = Counter()
+offsets_ms = Counter()
+for path in sorted(events[0]):
+    label = path.name.split('-')[0]
+    with wave.open(str(path)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
+        digest = hashlib.sha256(wav.readframes(wav.getnframes())).digest()
+    if digest in seen:
+        assert seen[digest] == label, 'same PCM under two labels'
+        continue
+    seen[digest] = label
+    a, b = (e[path] for e in events)
+    counts[label, bool(a), bool(b)] += 1
+    if label == 'athena' and a and b:
+        offsets_ms[round(1000 * (b[0]['emitted_s'] - a[0]['emitted_s']))] += 1
+print('label, 0.25 hit, 0.15 hit:', sorted(counts.items()))
+print('shared-hit delta (ms) and clip count:', sorted(offsets_ms.items()))
 PY
 ```
 
