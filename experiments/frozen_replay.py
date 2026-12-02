@@ -55,8 +55,34 @@ def replay(spotter, path, *, include_timestamps=False, chunk_ms=CHUNK_MS):
     return dict(wav=str(path), duration_s=count / RATE, events=events)
 
 
+def keyword_lines(tokenizer, phrases, known_tokens, count):
+    if not isinstance(count, int) or not 1 <= count <= 8:
+        raise ValueError('use 1–8 tokenizations per phrase')
+    lines = []
+    for phrase in phrases:
+        canonical = tokenizer.encode(phrase, out_type=str)
+
+        def valid(parts):
+            return bool(parts) and all(p != '<unk>' and p in known_tokens for p in parts)
+
+        if not valid(canonical):
+            raise ValueError('a phrase contains tokens the acoustic model cannot recognize')
+        candidates = [canonical]
+        if count > 1:
+            candidates.extend(tokenizer.nbest_encode_as_pieces(phrase, count))
+        seen = set()
+        for parts in candidates:
+            key = tuple(parts)
+            if key not in seen and valid(parts):
+                lines.append(f"{' '.join(parts)} @{phrase.replace(' ', '_')}\n")
+                seen.add(key)
+                if len(seen) == count:
+                    break
+    return lines
+
+
 @contextmanager
-def open_spotter(model, phrases, *, beam=4, boost=1.0, threshold=DEFAULT_THRESHOLD):
+def open_spotter(model, phrases, *, beam=4, boost=1.0, threshold=DEFAULT_THRESHOLD, tokenizations=1):
     if not 0 < threshold <= 1:
         raise ValueError('keyword threshold must be greater than 0 and at most 1')
     import sherpa_onnx
@@ -77,13 +103,10 @@ def open_spotter(model, phrases, *, beam=4, boost=1.0, threshold=DEFAULT_THRESHO
             raise ValueError(f'missing model file: {path}')
     tokenizer = SentencePieceProcessor(model_file=str(bpe))
     known_tokens = {line.split()[0] for line in tokens.read_text(encoding='utf-8').splitlines() if line.strip()}
-    encoded = tokenizer.encode(phrases, out_type=str)
-    if any(not parts or any(p == '<unk>' or p not in known_tokens for p in parts) for parts in encoded):
-        raise ValueError('a phrase contains tokens the acoustic model cannot recognize')
+    keywords = keyword_lines(tokenizer, phrases, known_tokens, tokenizations)
     with tempfile.TemporaryDirectory(prefix='mint-frozen-') as temp:
         key_path = Path(temp) / 'keywords.txt'
-        key_path.write_text(''.join(f"{' '.join(parts)} @{phrase.replace(' ', '_')}\n"
-                                    for phrase, parts in zip(phrases, encoded, strict=True)), encoding='utf-8')
+        key_path.write_text(''.join(keywords), encoding='utf-8')
         yield sherpa_onnx.KeywordSpotter(
             tokens=str(tokens), keywords_file=str(key_path), num_threads=1,
             keywords_threshold=threshold, max_active_paths=beam, keywords_score=boost,
@@ -104,6 +127,8 @@ def main():
     parser.add_argument('--threshold', type=float, default=DEFAULT_THRESHOLD,
                         help='keyword acceptance threshold (default: %(default)s)')
     parser.add_argument('--chunk-ms', type=int, default=CHUNK_MS, help='audio delivery cadence (10–100 ms)')
+    parser.add_argument('--tokenizations', type=int, default=1,
+                        help='maximum SentencePiece paths per phrase (1–8; default: 1)')
     parser.add_argument("wavs", type=Path, nargs="*")
     args = parser.parse_args()
     if args.gate and (not args.manifest or not args.pilot or args.split != 'test'):
@@ -120,7 +145,7 @@ def main():
     phrases = [" ".join(p.upper().split()) for p in args.phrase]
     try:
         with open_spotter(args.model, phrases, beam=args.beam, boost=args.boost,
-                          threshold=args.threshold) as spotter:
+                          threshold=args.threshold, tokenizations=args.tokenizations) as spotter:
             if args.manifest is not None:
                 def replay_annotated(path):
                     clip = replay(spotter, path, chunk_ms=args.chunk_ms)
@@ -129,7 +154,8 @@ def main():
                 result = benchmark(args.manifest, args.split, replay_annotated,
                                    pilot_target=phrases[0] if args.pilot else None)
                 result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=args.threshold,
-                              beam=args.beam, boost=args.boost, chunk_s=args.chunk_ms / 1000, padding_s=TAIL / RATE)
+                              beam=args.beam, boost=args.boost, chunk_s=args.chunk_ms / 1000,
+                              padding_s=TAIL / RATE, tokenizations=args.tokenizations)
                 if args.gate:
                     result['pilot_gate'] = pilot_gate(result)
                 print(json.dumps(result, indent=2, sort_keys=True))
