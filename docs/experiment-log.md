@@ -21,6 +21,7 @@ This is the index of measured work, including negative results. [Evaluation](eva
 | Independent phoneme rescue | Allow phoneme evidence to trigger without a search hit. Compared with the whole-clip cascade: 18/24 → 22/24 hits, 2/78 → 5/78 false accepts on development; 7/12 → 9/12 hits, 2/39 → 4/39 false accepts on separate voices. | Recovers some Mycroft clips both searches miss, but increases false accepts. Not shipped. |
 | Public LibriSpeech background | Replay 481 seconds of one human reader against Neo, Mycroft, Copernicus, and Nova at beam widths 4 and 12. All eight configurations observed zero wakes; the per-configuration upper bound is 22.42/hour. | Reproducible real-speech smoke check only. No recall measurement or evidence for a release threshold. |
 | Eight-reader LibriSpeech background | Replay the first numbered chapter of each of eight dev-clean readers against the same phrases and beam widths. Zero observed wakes in 31.87 minutes per configuration; 95% upper bound 5.64/hour. | Larger smoke check, not a release pass. The full split timed out; do not pool overlapping clips with the earlier sample. |
+| Full LibriSpeech dev-clean, Copernicus | Separate runs at beam widths 4 and 12 completed the same 97 chapter streams from 40 readers. Each observed zero false wakes over 5.388 hours; 95% upper bound 0.556/hour. | Below the exposure minimum, above the false-wake bound, and no recall measurement. No live change. |
 
 ### Local preview engineering checks
 

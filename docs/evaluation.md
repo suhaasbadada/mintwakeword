@@ -274,6 +274,22 @@ uv run --locked --with soundfile==0.13.1 python -m experiments.librispeech_backg
 
 All four phrases yielded **zero observed wakes** at beam widths 4 and 12, each over the same **1,911.990 seconds** (31.87 minutes, 8 chapter streams). The per-configuration one-sided 95% upper bound is **5.64 wakes/hour**. The first attempt to replay the entire split timed out; it is not included. The subset overlaps the earlier one-reader sample, so do not pool those exposures or multiply exposure by the number of configurations. These are stitched read-speech utterances, not representative always-on background, and contain no target positives. No live settings changed.
 
+### Full dev-clean replay for Hey Copernicus
+
+Copernicus was the clearest case where a wider beam improved synthetic recall. This follow-up compares false wakes on the full dev-clean split at beam widths 4 and 12, leaving the threshold (0.25), boost (1.0), and trailing blanks unchanged. The 97 chapter streams cover 40 readers and 5.388 hours of clean read speech. The earlier eight-reader sample is a subset of this audio and must not be added to its exposure.
+
+Use the checksum-verified archive and preparation command above, omitting `--first-speakers 8` and writing to a new output directory. Then run each beam separately rather than fanning out all phrase/beam combinations at once:
+
+```sh
+for beam in 4 12; do
+  uv run --locked --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay /path/to/model --phrase 'Hey Copernicus' \
+    --manifest "$scratch/wavs/manifest.json" --split test --beam "$beam"
+done
+```
+
+Both beam widths produced **zero observed false wakes** on the same 5.388 hours. The one-sided 95% upper bound was **0.556 false wakes/hour per configuration**, still above the 0.5/hour pilot criterion. The run also falls short of the 20-hour exposure minimum. Do not combine the two exposures: they reuse the same audio. This clean read-speech replay contained no intended wakes or labeled sound-alikes, so it does not establish recall, equivalence between beam widths, or performance on realistic background audio. No live settings changed.
+
 ## Next accuracy gate
 
 1. Start with `Hey Neo`, `Hey Mycroft`, `Hey Copernicus`, and `Hey Nova` as a control. Use consented recordings and the near-miss prompts in the pilot table above. Include multiple English accent groups, different devices and distances, and the phrase immediately followed by a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
