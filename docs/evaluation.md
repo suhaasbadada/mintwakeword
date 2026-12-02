@@ -290,6 +290,20 @@ done
 
 Both beam widths produced **zero observed false wakes** on the same 5.388 hours. The one-sided 95% upper bound was **0.556 false wakes/hour per configuration**, still above the 0.5/hour pilot criterion. The run also falls short of the 20-hour exposure minimum. Do not combine the two exposures: they reuse the same audio. This clean read-speech replay contained no intended wakes or labeled sound-alikes, so it does not establish recall, equivalence between beam widths, or performance on realistic background audio. No live settings changed.
 
+### Full dev-clean threshold comparison for Athena
+
+The [initial Athena replay](experiment-log.md#lower-acceptance-threshold-on-public-athena-wakes) found that lowering the acceptance threshold from 0.25 to 0.15 recovered 32 intended wakes at beam 12. To check the false-wake tradeoff, replay both thresholds on the same checksum-verified full dev-clean manifest from the Copernicus experiment above, rather than the earlier eight-reader subset. The pinned GigaSpeech model, boost (1.0), one trailing blank, 100 ms audio chunks, and 500 ms end padding are unchanged.
+
+```sh
+for threshold in 0.25 0.15; do
+  uv run --locked --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase Athena --beam 12 \
+    --threshold "$threshold" --manifest "$scratch/wavs/manifest.json" --split test
+done
+```
+
+Each threshold produced **one false wake** in **5.388 hours** of clean read speech across 40 readers: **0.186 observed wakes/hour**, with a one-sided 95% upper bound of **1.066/hour**. These are equal aggregate counts, not proof that the detections were the same event or that the thresholds are equivalent. The exposure is shared, overlaps the earlier subset, and must not be pooled. This run contained no intended Athena wakes or labeled near-misses. The result does not meet the 20-hour exposure or 0.5/hour upper-bound release criteria; keep the lower threshold experimental.
+
 ## Next accuracy gate
 
 1. Start with `Hey Neo`, `Hey Mycroft`, `Hey Copernicus`, and `Hey Nova` as a control. Use consented recordings and the near-miss prompts in the pilot table above. Include multiple English accent groups, different devices and distances, and the phrase immediately followed by a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
