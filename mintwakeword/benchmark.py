@@ -16,6 +16,9 @@ PILOT_RIVALS = {
     "hey nova": ("hey noah", "hey nora", "hey nola"),
     "hey luna": ("hey luma", "hey luca", "hey lulu"),
     "hey max": ("hey mac", "hey matt", "hey maps"),
+    "hey neo": ("hey leo", "hey neil", "hey nia"),
+    "hey mycroft": ("hey minecraft", "hey microsoft"),
+    "hey copernicus": ("hey copernican", "hey copenhagen"),
 }
 PILOT_COMMAND = "turn on the lights"
 
@@ -138,20 +141,43 @@ def _summary(rows):
                 false_wakes_per_hour_upper_95=upper_95(false_wakes, hours))
 
 
-def _pilot_coverage(rows, target):
+def pilot_prompts(target):
     target = _prompt(target)
     if target not in PILOT_RIVALS:
         raise ValueError(f"pilot phrase must be one of: {', '.join(PILOT_RIVALS)}")
     rivals = PILOT_RIVALS[target]
-    positives = {target, f"{target} {PILOT_COMMAND}"}
-    negatives = {*rivals, f"{rivals[0]} {PILOT_COMMAND}"}
-    for kind, expected in (("positive", positives), ("near_miss", negatives)):
+    return {"positive": (target, f"{target} {PILOT_COMMAND}"),
+            "near_miss": (*rivals, f"{rivals[0]} {PILOT_COMMAND}")}
+
+
+def _pilot_coverage(rows, target):
+    for kind, listed in pilot_prompts(target).items():
+        expected = set(listed)
         prompts = {spoken for _, _, label, _, _, spoken in rows if label == kind}
         if prompts - expected:
             raise ValueError(f"pilot {kind} rows require a listed spoken prompt")
         if missing := expected - prompts:
             raise ValueError(f"missing pilot {kind} prompts: {', '.join(sorted(missing))}")
-    return target
+    return _prompt(target)
+
+
+def pilot_gate(report):
+    """Check numeric pilot criteria, not corpus provenance or hardware readiness."""
+    if report['split'] != 'test' or not report.get('pilot_target'):
+        raise ValueError('pilot gate requires the test split and pilot prompt coverage')
+    metrics = report['overall']
+    checks = {}
+    for key, limit, minimum in (
+        ('targets', 30, True),
+        ('background_hours', 20, True),
+        ('miss_rate', .15, False),
+        ('false_wakes_per_hour_upper_95', .5, False),
+        ('phrase_end_p95_s', .5, False),
+    ):
+        value = metrics[key]
+        passed = value is not None and math.isfinite(value) and (value >= limit if minimum else value <= limit)
+        checks[key] = dict(value=value, limit=limit, comparison='>=' if minimum else '<=', passed=passed)
+    return dict(passed=all(check['passed'] for check in checks.values()), checks=checks)
 
 
 def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None):
@@ -187,7 +213,10 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--split", required=True, choices=("dev", "test"))
     parser.add_argument("--pilot", action="store_true", help="require pilot prompts for the package's phrase")
+    parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
     args = parser.parse_args()
+    if args.gate and (not args.pilot or args.split != 'test'):
+        parser.error('--gate requires --split test --pilot')
     try:
         with args.package.open("rb") as package:
             package_bytes = package.read(MAX_BYTES + 1)
@@ -203,7 +232,11 @@ def main():
     except (OSError, ValueError) as exc:
         parser.exit(2, f"benchmark: {exc}\n")
     report.update(package_sha256=hashlib.sha256(package_bytes).hexdigest(), threshold=wake.threshold)
+    if args.gate:
+        report['pilot_gate'] = pilot_gate(report)
     print(json.dumps(report, indent=2, sort_keys=True))
+    if args.gate and not report['pilot_gate']['passed']:
+        parser.exit(1)
 
 
 if __name__ == "__main__":

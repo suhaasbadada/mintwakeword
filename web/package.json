@@ -1,0 +1,1 @@
+{"name":"mintwakeword-web","private":true,"type":"module","dependencies":{"@sherpaw/kws":"0.3.0"},"devDependencies":{"esbuild":"0.28.0"}}

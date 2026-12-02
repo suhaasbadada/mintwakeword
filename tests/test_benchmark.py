@@ -5,10 +5,27 @@ import tempfile
 import unittest
 import wave
 
-from mintwakeword.benchmark import match, run, upper_95
+from mintwakeword.benchmark import match, pilot_gate, run, upper_95
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_gate_checks_budgets_and_requires_evidence(self):
+        metrics = dict(targets=30, background_hours=20, miss_rate=.15,
+                       false_wakes_per_hour_upper_95=.5, phrase_end_p95_s=.5)
+        report = dict(split='test', pilot_target='hey neo', overall=metrics)
+        self.assertTrue(pilot_gate(report)['passed'])
+        for metric, value in [('targets', 29), ('background_hours', 19.9), ('miss_rate', .16),
+                              ('false_wakes_per_hour_upper_95', .51), ('phrase_end_p95_s', None),
+                              ('phrase_end_p95_s', .51)]:
+            with self.subTest(metric=metric, value=value):
+                result = pilot_gate(dict(report, overall=dict(metrics, **{metric: value})))
+                self.assertFalse(result['passed'])
+                self.assertFalse(result['checks'][metric]['passed'])
+        with self.assertRaises(ValueError):
+            pilot_gate(dict(report, split='dev'))
+        with self.assertRaises(ValueError):
+            pilot_gate(dict(report, pilot_target=None))
+
     def test_pilot_requires_close_rivals_and_embedded_commands(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -34,6 +51,10 @@ class BenchmarkTest(unittest.TestCase):
             report = evaluate()
             self.assertEqual(report["pilot_target"], "hey nova")
             self.assertEqual(report["overall"]["misses"], 0)
+            gate = pilot_gate(report)
+            self.assertFalse(gate['passed'])
+            self.assertFalse(gate['checks']['targets']['passed'])
+            self.assertFalse(gate['checks']['background_hours']['passed'])
             self.assertEqual(report["by_prompt"]["hey noah"]["near_miss_false_accepts"], 1)
             self.assertEqual(report["by_prompt"]["hey noah turn on the lights"]["near_miss_false_accepts"], 0)
             embedded = rows.pop()
