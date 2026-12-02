@@ -22,6 +22,7 @@ This is the index of measured work, including negative results. [Evaluation](eva
 | Public LibriSpeech background | Replay 481 seconds of one human reader against Neo, Mycroft, Copernicus, and Nova at beam widths 4 and 12. All eight configurations observed zero wakes; the per-configuration upper bound is 22.42/hour. | Reproducible real-speech smoke check only. No recall measurement or evidence for a release threshold. |
 | Eight-reader LibriSpeech background | Replay the first numbered chapter of each of eight dev-clean readers against the same phrases and beam widths. Zero observed wakes in 31.87 minutes per configuration; 95% upper bound 5.64/hour. | Larger smoke check, not a release pass. The full split timed out; do not pool overlapping clips with the earlier sample. |
 | Full LibriSpeech dev-clean, Copernicus | Separate runs at beam widths 4 and 12 completed the same 97 chapter streams from 40 readers. Each observed zero false wakes over 5.388 hours; 95% upper bound 0.556/hour. | Below the exposure minimum, above the false-wake bound, and no recall measurement. No live change. |
+| [Human Hey Computer replay](#human-hey-computer-replay) | Public-domain `Hey Computer` and `Computer` recordings: both beam widths hit 10/10 targets and accepted 0/10 prefix omissions. Both observed zero wakes on the same 31.87 minutes of LibriSpeech. | No gain from wider search on these clips. Single-contributor smoke test for a different phrase, not pilot or release evidence. |
 
 ### Local preview engineering checks
 
@@ -33,6 +34,50 @@ These are historical smoke checks, not measurements of human accuracy and not ch
 - With pronunciation blank, preset and custom text use the same shared detector. Replaying synthetic Nova, Neo, Mycroft, Pixel, and Zebra on a fresh worker and after switching phrases produced identical outcomes per clip: Nova and Neo hits, the others misses.
 - Copernicus originally matched 0/3 synthetic voices with the submitted phone sequence. A closer alternate matched 1/3. Combining two variants recovered one synthetic clip but did not fix the reported user miss. A later paired replay found 1/3 hits on each detector, on the same voice.
 - Chromium smoke checks covered save/delete, pronunciation validation, model routing, stop-on-hit, speech-end/Finish handling, waveform cleanup, and local-only processing. Finish previously dropped the worklet's partial tail; one regression check verified that a 640-sample tail was preserved and the mic track ended. Those checks validate the test flow, not acoustic quality.
+
+## Human Hey Computer replay
+
+Test whether the wider beam helps intended wakes on a new human phrase without making a similar phrase trigger. Use only the 10 English `Hey Computer` clips and 10 English `Computer` clips named in the [contributor's public-domain grant](https://github.com/MycroftAI/Precise-Community-Data/blob/4854e39b7f8c0e14d387d4e135aa10486f5158bf/licenses/license-20190813-el-tocino.txt). The upstream folders label the utterances; `Computer` is a prefix-omission control, not a comprehensive sound-alike set. All 20 WAVs are 16 kHz mono PCM with distinct PCM hashes. The grant identifies one contributor, not a speaker roster or speaker/session split. No clips were used to tune the model, phrase, or operating points for this comparison.
+
+Both runs use the [pinned INT8 GigaSpeech model](evaluation.md#frozen-model-replay-experiment), keyword boost 1.0, threshold 0.25, one trailing blank, 100 ms chunks, and a 500 ms silence tail. The only variable is beam width (4 vs. 12). Clip hits count any emission from the fresh stream. For continuous replay, use the [same eight LibriSpeech dev-clean chapters](evaluation.md#eight-reader-librispeech-replay) for both beams. Measurements below are offline Python replay on Apple silicon, not the browser or physical microphone path.
+
+| Beam | Target hits | Prefix-omission false accepts | Background false wakes | One-sided 95% background upper bound |
+| --- | ---: | ---: | ---: | ---: |
+| 4 | 10/10 | 0/10 | 0 in 1,911.990 s | 5.64/hour |
+| 12 | 10/10 | 0/10 | 0 in 1,911.990 s | 5.64/hour |
+
+Both beams emitted the same single event on each target clip: three at 1.5 s and seven at 1.8 s from clip start, all before the end of the 2 s files. The clips lack verified phrase-end timestamps, so these are emission offsets, **not phrase-end delays**. Do not use the end of each file as the end of speech. The earlier LibriSpeech experiments reuse this background; do not sum exposure across beams or reports. The observed hit rate is specific to these recordings. No wider-beam improvement, representative speaker coverage, real-world false-wake bound, or release timing pass is established. No runtime settings changed.
+
+To reproduce from the repository root, point `model` at the extracted, checksum-verified GigaSpeech model and `libri` at the `LibriSpeech/dev-clean` directory prepared in the linked evaluation protocol:
+
+```sh
+set -eu
+scratch=$(mktemp -d)
+rev=4854e39b7f8c0e14d387d4e135aa10486f5158bf
+base="https://raw.githubusercontent.com/MycroftAI/Precise-Community-Data/$rev"
+mkdir "$scratch/clips"
+curl -fsSL "$base/licenses/license-20190813-el-tocino.txt" -o "$scratch/license.txt"
+grep -E '^(heycomputer|computer)/en/[-a-z0-9]+\.wav$' "$scratch/license.txt" > "$scratch/paths.txt"
+test "$(grep -c '^heycomputer/en/' "$scratch/paths.txt")" -eq 10
+test "$(grep -c '^computer/en/' "$scratch/paths.txt")" -eq 10
+while IFS= read -r path; do
+  curl -fsSL "$base/$path" -o "$scratch/clips/${path##*/}"
+done < "$scratch/paths.txt"
+uv run --locked --with soundfile==0.13.1 python -m experiments.librispeech_background \
+  "$libri" "$scratch/background" --first-speakers 8
+for beam in 4 12; do
+  uv run --locked --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase 'Hey Computer' --beam "$beam" \
+    "$scratch"/clips/*.wav > "$scratch/clips-$beam.jsonl"
+  jq -s 'group_by(.wav | split("/") | last | split("-") | first)[] |
+    {group: (.[0].wav | split("/") | last | split("-") | first), clips: length,
+     accepted: (map(select(.events | length > 0)) | length),
+     offsets_s: (map(.events[].emitted_s) | sort)}' "$scratch/clips-$beam.jsonl"
+  uv run --locked --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
+    python -m experiments.frozen_replay "$model" --phrase 'Hey Computer' --beam "$beam" \
+    --manifest "$scratch/background/manifest.json" --split test
+done
+```
 
 ## How to add an experiment
 
