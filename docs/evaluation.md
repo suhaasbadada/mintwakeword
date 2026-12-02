@@ -259,6 +259,21 @@ done
 
 At threshold 0.25, boost 1.0, and both beam widths, all four targets produced **zero observed wakes** on the same **481.035 seconds**. The one-sided 95% upper bound is **22.42 wakes/hour per configuration**. The eight runs reuse the same audio, so do not pool their exposure. This is only a check on clean read speech; it measures neither target recall nor false wakes in realistic continuous background. No detector setting was changed.
 
+### Eight-reader LibriSpeech replay
+
+The [OpenSLR LibriSpeech dev-clean archive](https://www.openslr.org/12/) (CC BY 4.0) contains 40 readers. For a bounded follow-up, select the lowest-numbered chapter for each of the eight lowest-numbered speaker IDs. Run the same frozen replay commands above against the generated manifest. To reproduce:
+
+```sh
+scratch=$(mktemp -d)
+curl -fL https://www.openslr.org/resources/12/dev-clean.tar.gz -o "$scratch/dev-clean.tar.gz"
+printf '%s  %s\n' 76f87d090650617fca0cac8f88b9416e0ebf80350acb97b343a85fa903728ab3 \
+  "$scratch/dev-clean.tar.gz" | shasum -a 256 -c && tar -xzf "$scratch/dev-clean.tar.gz" -C "$scratch"
+uv run --locked --with soundfile==0.13.1 python -m experiments.librispeech_background \
+  "$scratch/LibriSpeech/dev-clean" "$scratch/wavs" --first-speakers 8
+```
+
+All four phrases yielded **zero observed wakes** at beam widths 4 and 12, each over the same **1,911.990 seconds** (31.87 minutes, 8 chapter streams). The per-configuration one-sided 95% upper bound is **5.64 wakes/hour**. The first attempt to replay the entire split timed out; it is not included. The subset overlaps the earlier one-reader sample, so do not pool those exposures or multiply exposure by the number of configurations. These are stitched read-speech utterances, not representative always-on background, and contain no target positives. No live settings changed.
+
 ## Next accuracy gate
 
 1. Start with `Hey Neo`, `Hey Mycroft`, `Hey Copernicus`, and `Hey Nova` as a control. Use consented recordings and the near-miss prompts in the pilot table above. Include multiple English accent groups, different devices and distances, and the phrase immediately followed by a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.
