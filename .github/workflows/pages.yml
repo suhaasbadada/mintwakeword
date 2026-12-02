@@ -11,9 +11,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: emscripten/emsdk:4.0.10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: bash web/build.sh
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -3,46 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MintWakeWord · Wake-word lab</title>
-  <link rel="stylesheet" href="style.css">
-  <script type="module" src="app.js"></script>
+  <title>MintWakeWord</title>
+  <link rel="stylesheet" href="style.css?v=pronunciation">
+  <script type="module" src="app.js?v=phrase-pause"></script>
 </head>
 <body>
 <main>
-  <header><b>MintWakeWord</b><span>EXPERIMENTAL</span></header>
-  <h1>Make a wake word.<br>Try it right here.</h1>
-  <p class="intro">No training or enrollment recordings. The browser loads the engine over the network; your audio stays on this device.</p>
-  <div class="layout">
-    <section>
-      <h2>01 / Generate</h2>
+  <header>MintWakeWord</header>
+  <h1>Test a wake word</h1>
+  <p class="intro">Pick a phrase or type your own. No training or audio uploads.</p>
+    <section aria-label="Wake-word test">
       <form id="generator">
-        <label for="preset">Start with an example</label>
-        <select id="preset"><option>Hey Nova</option><option>Hey Luna</option><option>Hey Max</option><option>Hey Plum</option><option>Hey Free</option><option>Custom</option></select>
-        <label for="phrase">Phrase label</label>
-        <input id="phrase" value="Hey Nova" maxlength="200" required>
-        <label for="phones">Pronunciation <small>· Flite phones</small></label>
-        <input id="phones" value="hh ey n ow v ax" maxlength="250" spellcheck="false" required>
-        <p class="hint">The phones control what the detector listens for. Editing the label alone does not change the pronunciation.</p>
-        <button>Generate .wake</button>
+        <div id="phraseChoices" role="group" aria-label="Saved and example phrases"></div>
+        <label for="phrase">Wake phrase</label>
+        <input id="phrase" value="Hey Nova" maxlength="64" autocomplete="off" spellcheck="false" required aria-describedby="micHint">
+        <div id="phoneField" hidden>
+          <label for="pronunciation">Pronunciation (Flite phones) <span class="hint">· Optional</span></label>
+          <input id="pronunciation" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="hh ey n iy ow" aria-describedby="phoneHelp">
+          <p class="hint" id="phoneHelp">For Hey Neo: <code>hh ey n iy ow</code>. Separate alternate pronunciations with <code>|</code> (up to four). Uses the experimental phoneme detector; leave blank for the shared speech model.</p>
+        </div>
+        <div class="test-actions">
+          <button type="submit" id="record" disabled>Test</button>
+          <button id="deletePhrase" type="button" class="secondary" hidden>Delete saved phrase</button>
+        </div>
       </form>
-      <div id="downloads" hidden>
-        <p id="artifact"></p><audio id="reference" controls preload="none"></audio>
-        <p><a id="downloadWake" download>Download .wake</a> · <a id="downloadWav" download>Reference WAV</a></p>
+      <p class="hint" id="micHint">Say it once when prompted. Testing saves new phrases on this device.</p>
+      <p id="status" role="status" aria-live="polite"></p>
+      <canvas id="waveform" width="640" height="64" aria-hidden="true" hidden></canvas>
+      <button id="finish" type="button" class="secondary" hidden>Finish</button>
+      <div id="result" hidden>
+        <p id="verdict" role="status"><span id="mark" aria-hidden="true"></span><strong id="verdictText"></strong></p>
+        <p id="diagnosis"></p>
+        <div id="playback" hidden><label for="recorded">What the microphone captured</label><audio id="recorded" controls preload="none"></audio></div>
+      </div>
+      <div id="historyBox" hidden>
+        <div class="history-head"><h2 id="historyTitle">Recent attempts</h2><button id="clearHistory" type="button" class="secondary">Clear</button></div>
+        <ol id="history" aria-labelledby="historyTitle"></ol>
       </div>
     </section>
-    <section>
-      <h2>02 / Test</h2>
-      <label for="package">Use an existing .wake (optional)</label>
-      <input id="package" type="file" accept=".wake">
-      <label for="wav">Choose a WAV · up to 15 seconds</label>
-      <input id="wav" type="file" accept=".wav,audio/wav">
-      <div class="actions"><button id="testFile" disabled>Test WAV</button><button id="record" disabled>Record 4 seconds</button><button id="testReference" disabled>Test reference</button></div>
-      <p class="hint">Recording is a short replay test, not always-on listening. A match on the synthetic reference does not predict human accuracy.</p>
-      <div id="result" hidden><strong id="verdict"></strong><p id="metrics"></p><ul id="events"></ul></div>
-    </section>
-  </div>
-  <p id="status" role="status" aria-live="polite"></p>
-  <footer><a href="https://github.com/suhaasbadada/mintwakeword">Source and evaluation</a> · <a href="flite-COPYING.txt">Flite license</a></footer>
+  <p class="hint">Experimental: clear speech can still be missed. This is a short recording test, not an always-on listener.</p>
+  <footer><a href="https://github.com/suhaasbadada/mintwakeword#readme">Source and CLI tools</a> · <a href="preset-runtime-LICENSE.txt">Runtime license</a> · <a href="preset-model-README.md">Model notice</a></footer>
 </main>
 </body>
 </html>
