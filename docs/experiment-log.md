@@ -24,6 +24,8 @@ This is the index of measured work, including negative results. [Evaluation](eva
 
 ### Local preview engineering checks
 
+- Multiword mic tests now wait for about 900 ms of quiet instead of 500 ms before ending capture. Stop-on-hit, Finish, and the four-second cap are unchanged. In Chromium with the standard synthetic Karen “Hey Nova” clip and 640 ms of silence inserted at 290 ms, the old rule clipped the phrase and missed; the new rule detected it. A different splice at 210 ms still missed despite longer capture, and the unmodified Karen “Hey Noah” negative still did not trigger. This is a local-preview capture fix, not a change to the model or a human recall result.
+
 These are historical smoke checks, not measurements of human accuracy and not changes to GitHub Pages in the research branch:
 
 - Exact Flite phones originally selected the template matcher. One user-reported Neo attempt missed there and matched on shared-model replay of the same capture. The current experimental local-only phones path uses phoneme CTC instead, and it still misses some clips.
