@@ -152,6 +152,8 @@ Median scoring time was 167–184 ms across the four groups on the development M
 
 ## Variant and rival decoder replay
 
+See also the [paired human Athena pronunciation replay](athena-pronunciation.md), including the `--greedy` phone-path diagnostic.
+
 `experiments/contrastive_replay.py` compares three scores on the **same** frozen phoneme logits: a single target pronunciation, the probability of matching **any** compiled variant versus none, and that same variant score penalized when a listed rival has stronger evidence. The variant graph accumulates each CTC path once, even if it matches multiple variants. A rival can reduce a score but cannot raise it. This is a bounded-clip research decoder, not a new `.wake` format or a streaming implementation.
 
 ```sh

@@ -1,6 +1,7 @@
 """Compare single-pronunciation, variant-union and rival-aware CTC on the same logits."""
 
 import argparse
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -35,11 +36,17 @@ def emissions(detector, samples):
     return probs, model.config.pad_token_id
 
 
+def greedy_phones(log_probs, blank, labels):
+    """Collapse repeats before removing blanks, as in CTC decoding."""
+    return [labels[token] for token, _ in groupby(log_probs.argmax(axis=1)) if token != blank]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--target', action='append', required=True, help='Flite phones; first is canonical')
     parser.add_argument('--rival', action='append', required=True, help='Flite phones for a close negative')
     parser.add_argument('--chunk-frames', type=int, help='feed already-computed acoustic frames in chunks')
+    parser.add_argument('--greedy', action='store_true', help='include the collapsed top phone path for diagnosis')
     parser.add_argument('wavs', nargs='+', type=Path)
     args = parser.parse_args()
     if args.chunk_frames is not None and args.chunk_frames < 1:
@@ -51,11 +58,14 @@ def main():
             raise ValueError('a rival cannot have the same phone sequence as a target')
     except ValueError as exc:
         parser.error(str(exc))
+    labels = {token: phone for phone, token in detector.vocabulary.items()} if args.greedy else None
     for path in args.wavs:
         probs, blank = emissions(detector, audio(path))
         result = scores(probs, targets, rivals, blank=blank, chunk_frames=args.chunk_frames)
-        print(json.dumps(dict(wav=str(path), **{k: v if math.isfinite(v) else str(v)
-                                               for k, v in result.items()})), flush=True)
+        row = dict(wav=str(path), **{k: v if math.isfinite(v) else str(v) for k, v in result.items()})
+        if labels is not None:
+            row['greedy_phones'] = greedy_phones(probs, blank, labels)
+        print(json.dumps(row), flush=True)
 
 
 if __name__ == '__main__':
