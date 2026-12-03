@@ -103,6 +103,12 @@ class BenchmarkTest(unittest.TestCase):
 
             manifest.write_text(json.dumps(rows))
             report = run(manifest, "test", replay)
+            self.assertNotIn('recordings', report)
+            detailed = run(manifest, 'test', replay, details=True)
+            self.assertEqual(detailed['overall'], report['overall'])
+            self.assertEqual(detailed['recordings'][2], dict(split_row=3, kind='background',
+                             duration_s=3, ends_s=[], emitted_s=[2], matched_delays_s=[]))
+            self.assertNotIn('target.wav', json.dumps(detailed['recordings']))
             overall = report["overall"]
             self.assertEqual((overall["targets"], overall["misses"]), (2, 1))
             self.assertEqual(overall["unmatched_positive_wakes"], 1)

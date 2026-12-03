@@ -304,6 +304,10 @@ done
 
 Each threshold produced **one false wake** in **5.388 hours** of clean read speech across 40 readers: **0.186 observed wakes/hour**, with a one-sided 95% upper bound of **1.066/hour**. These are equal aggregate counts, not proof that the detections were the same event or that the thresholds are equivalent. The exposure is shared, overlaps the earlier subset, and must not be pooled. This run contained no intended Athena wakes or labeled near-misses. The result does not meet the 20-hour exposure or 0.5/hour upper-bound release criteria; keep the lower threshold experimental.
 
+### Compare wake events, not just totals
+
+Add `--details` to either annotated replay command to include individual recordings, their labeled phrase ends, wake emission offsets and matched delays. Align reports using `split_row`, the one-based row number within the selected split; use the exact same manifest and split in both runs. Equal aggregate counts can hide a regression if the new detector wakes on a different recording or misses a target the baseline caught. The detailed entries omit filenames, speaker IDs and transcripts; keep results from private recordings local.
+
 ## Next accuracy gate
 
 1. Start with `Hey Neo`, `Hey Mycroft`, `Hey Copernicus`, and `Hey Nova` as a control. Use consented recordings and the near-miss prompts in the pilot table above. Include multiple English accent groups, different devices and distances, and the phrase immediately followed by a command. Use self-described accents where participants choose to provide them; do not infer accent from nationality. Split development and test by speaker and session. These files are evaluation inputs, not prerequisites for compiling a phrase.

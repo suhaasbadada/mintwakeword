@@ -122,6 +122,7 @@ def main():
     parser.add_argument("--split", choices=("dev", "test"))
     parser.add_argument("--pilot", action="store_true", help="require positives and close negative prompts")
     parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
+    parser.add_argument('--details', action='store_true', help='include per-recording timings (requires --manifest)')
     parser.add_argument("--beam", type=int, default=4, help="maximum active decoder paths")
     parser.add_argument("--boost", type=float, default=1.0, help="keyword search bias")
     parser.add_argument('--threshold', type=float, default=DEFAULT_THRESHOLD,
@@ -131,6 +132,8 @@ def main():
                         help='maximum SentencePiece paths per phrase (1–8; default: 1)')
     parser.add_argument("wavs", type=Path, nargs="*")
     args = parser.parse_args()
+    if args.details and args.manifest is None:
+        parser.error('--details requires --manifest')
     if args.gate and (not args.manifest or not args.pilot or args.split != 'test'):
         parser.error('--gate requires --manifest, --split test and --pilot')
     if not 1 <= args.beam <= 64 or not math.isfinite(args.boost) or not 0 <= args.boost <= 8:
@@ -152,7 +155,7 @@ def main():
                     return clip['duration_s'], (event['emitted_s'] for event in clip['events'])
 
                 result = benchmark(args.manifest, args.split, replay_annotated,
-                                   pilot_target=phrases[0] if args.pilot else None)
+                                   pilot_target=phrases[0] if args.pilot else None, details=args.details)
                 result.update(detector="sherpa-gigaspeech-int8", phrase=phrases[0], threshold=args.threshold,
                               beam=args.beam, boost=args.boost, chunk_s=args.chunk_ms / 1000,
                               padding_s=TAIL / RATE, tokenizations=args.tokenizations)

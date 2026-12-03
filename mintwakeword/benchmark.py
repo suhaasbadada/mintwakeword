@@ -180,7 +180,7 @@ def pilot_gate(report):
     return dict(passed=all(check['passed'] for check in checks.values()), checks=checks)
 
 
-def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None):
+def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None, details=False):
     """Replay one split using a callback returning (duration, emitted times)."""
     if split not in ("dev", "test") or not all(math.isfinite(t) and t >= 0 for t in (early, late)):
         raise ValueError("invalid split or matching window")
@@ -190,7 +190,8 @@ def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None):
     if pilot_target is not None:
         pilot_target = _pilot_coverage(inputs, pilot_target)
     rows, groups, prompts = [], defaultdict(list), defaultdict(list)
-    for recording, _, kind, accent, ends, spoken in inputs:
+    recordings = []
+    for index, (recording, _, kind, accent, ends, spoken) in enumerate(inputs, 1):
         duration, emissions = replay(recording)
         events = list(emissions)
         row = (kind, duration, ends, events, match(ends, events, early, late))
@@ -198,12 +199,17 @@ def run(manifest, split, replay, *, early=0.2, late=1.0, pilot_target=None):
         groups[accent].append(row)
         if spoken is not None:
             prompts[spoken].append(row)
+        if details:
+            recordings.append(dict(split_row=index, kind=kind, duration_s=duration,
+                                   ends_s=ends, emitted_s=sorted(events), matched_delays_s=row[-1]))
     report = dict(split=split, early_s=early, late_s=late, overall=_summary(rows),
                   by_accent={name: _summary(group) for name, group in groups.items()})
     if prompts:
         report["by_prompt"] = {name: _summary(group) for name, group in prompts.items()}
     if pilot_target is not None:
         report["pilot_target"] = pilot_target
+    if details:
+        report['recordings'] = recordings
     return report
 
 
@@ -214,6 +220,7 @@ def main():
     parser.add_argument("--split", required=True, choices=("dev", "test"))
     parser.add_argument("--pilot", action="store_true", help="require pilot prompts for the package's phrase")
     parser.add_argument('--gate', action='store_true', help='check numeric pilot criteria (requires --split test --pilot)')
+    parser.add_argument('--details', action='store_true', help='include wake timings per recording without file paths')
     args = parser.parse_args()
     if args.gate and (not args.pilot or args.split != 'test'):
         parser.error('--gate requires --split test --pilot')
@@ -228,7 +235,7 @@ def main():
             return duration, (event.emitted_s for event in events)
 
         pilot_target = _text(wake.metadata, "phrase") if args.pilot else None
-        report = run(args.manifest, args.split, replay, pilot_target=pilot_target)
+        report = run(args.manifest, args.split, replay, pilot_target=pilot_target, details=args.details)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"benchmark: {exc}\n")
     report.update(package_sha256=hashlib.sha256(package_bytes).hexdigest(), threshold=wake.threshold)
