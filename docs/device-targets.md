@@ -1,6 +1,6 @@
-# Device support and ESP32 acceptance
+# Portable wake words and device support
 
-**Primary hardware target: the project's ESP32 speakers.** Confirm the exact board revision and chip (ESP32-S3 is the current planning assumption), microphone or codec, available flash and PSRAM, and firmware stack before choosing an integration. The public browser demo is a short microphone test, not evidence that the same detector fits or works on an ESP32. No ESP32 board has passed this checklist yet.
+The product goal is reliable, portable offline custom wake words. Improve recognition and the phrase-to-wake workflow across supported runtimes. The project's ESP32 speakers are one eventual hardware target, not a prerequisite for progress on other platforms. The public browser demo is a short microphone test, not evidence that the same detector fits or works on an ESP32. No ESP32 board has passed this checklist yet.
 
 ## Portability contract
 
@@ -8,7 +8,9 @@
 - Portability is not universal device compatibility. A device needs a suitable microphone, access to its audio stream, a compatible local runtime, and enough resources for the detector. A speaker without a mic cannot hear a wake phrase by itself.
 - [`.wake` v1](format.md) is the existing template artifact shared by the Python and Rust runtimes. The browser's shared model uses a different detection path. Do not claim that a browser hit validates a `.wake` file or that the browser model can run on the speakers. Compare candidates on the same clips before selecting an embedded runtime.
 
-## First hardware milestone
+## Eventual ESP32 validation
+
+Before choosing an integration, confirm the exact board revision and chip (ESP32-S3 is an unverified planning assumption), microphone or codec, available flash and PSRAM, and firmware stack.
 
 1. Bring up a local mic-to-detector pipeline on one actual speaker. Normalize the input to the detector's PCM contract (for v1, mono 16 kHz signed 16-bit PCM). Confirm that chunking does not change wake decisions on the same captured samples.
 2. Run the detector offline in idle mode. On a wake, deliver a local event and retain a short pre-roll so the start of an immediately following command is not lost. Verify this with networking disabled and also test with the speaker playing audio; do not count a playback-only demo as acoustic validation.
