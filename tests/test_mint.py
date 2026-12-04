@@ -612,6 +612,62 @@ class CoreTests(unittest.TestCase):
                 self.assertIn("phones", result.stderr)
                 self.assertFalse(path.exists())
 
+    def test_auto_rejects_unsupported_text_before_flite(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            output = Path(temp) / "bad.wake"
+            for phrase in ("", "   ", "Hey Nóva", "Hey 2", "Hey, Nova", "Hey\tNova",
+                           "Hey Nova\n", "-voice", "https://example.com", "A" * 201):
+                stderr = io.StringIO()
+                with (self.subTest(phrase=phrase), redirect_stderr(stderr),
+                      patch("mintwakeword.generate.subprocess.run") as run):
+                    self.assertEqual(main(["generate", "-o", str(output), "--", phrase]), 2)
+                    self.assertIn("ASCII letters and spaces", stderr.getvalue())
+                    self.assertIn("--phones", stderr.getvalue())
+                    run.assert_not_called()
+                    self.assertFalse(output.exists())
+
+    def test_auto_rejects_bad_flite_pronunciations_without_touching_outputs(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            flite, output, reference, rendered = (root / p for p in
+                                                  ("flite", "bad.wake", "old.wav", "rendered"))
+            flite.write_text('#!/bin/sh\ncase "$1" in\n'
+                             '--version) echo "version: flite-2.2"; exit 1 ;;\n'
+                             '-lv) echo "Voices available: kal16"; exit 0 ;;\nesac\n'
+                             'if [ "$2 $3 $4 $5 $6 $7" = "kal16 -ps -t Hey Nova -o none" ]; then\n'
+                             '  printf "%s\\n" "$SEGMENTS"; exit "$LOOKUP_STATUS"\n'
+                             'fi\n: > "$RENDERED"\nexit 1\n')
+            flite.chmod(0o755)
+            reference.write_bytes(b"keep reference")
+            cases = [(text, "0", "did not return one pronunciation") for text in (
+                "", "pau pau", "pau hh pau", "hh ey", "pau hh ey", "pau hh ey pau n ow pau",
+                "pau hh ey pau\npau n ow pau", "pau hh ey1 pau", "pau hh é pau",
+                "pau " + "hh " * 41 + "pau",
+            )]
+            cases.append(("pau hh ey n ow v ax pau", "1", "pronunciation lookup failed"))
+            for text, status, message in cases:
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (self.subTest(text=text, status=status), redirect_stdout(stdout),
+                      redirect_stderr(stderr), patch.dict(os.environ, PATH=str(root), SEGMENTS=text,
+                                                         LOOKUP_STATUS=status, RENDERED=str(rendered))):
+                    self.assertEqual(main(["generate", "Hey Nova", "-o", str(output),
+                                           "--reference-wav", str(reference)]), 2)
+                self.assertIn(message, stderr.getvalue())
+                self.assertIn("--phones", stderr.getvalue())
+                self.assertFalse(stdout.getvalue())
+                self.assertFalse(rendered.exists())
+                self.assertFalse(output.exists())
+                self.assertEqual(reference.read_bytes(), b"keep reference")
+
+    def test_auto_reports_missing_flite(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            output = Path(temp) / "bad.wake"
+            stderr = io.StringIO()
+            with patch.dict(os.environ, PATH=temp), redirect_stderr(stderr):
+                self.assertEqual(main(["generate", "Hey Nova", "-o", str(output)]), 2)
+            self.assertIn("requires Flite 2.2 on PATH", stderr.getvalue())
+            self.assertFalse(output.exists())
+
     def test_missing_pinned_voice_stops_before_synthesis(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -650,6 +706,47 @@ def v1_reference_template(pcm):
 
 @unittest.skipUnless(shutil.which("flite"), "requires Flite 2.2")
 class EndToEnd(unittest.TestCase):
+    def test_generate_automatic_pronunciation_and_replay(self):
+        examples = (("Hey Nova", "hh ey n ow v ax"),
+                    ("Hey Mycroft", "hh ey m ih k r ax f t"),
+                    ("Hey Copernicus", "hh ey k ax p er n ax k ax s"))
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            package, manual, reference = (Path(temp) / p for p in ("auto.wake", "manual.wake", "ref.wav"))
+            for phrase, phones in examples:
+                with self.subTest(phrase=phrase):
+                    generated = cli("generate", phrase, "-o", package, "--reference-wav", reference)
+                    cli("generate", phrase, "--phones", phones, "-o", manual)
+                    payload = package.read_bytes()
+                    self.assertEqual(payload[:5], b"MWAK\x01")
+                    self.assertEqual(payload, manual.read_bytes())
+                    self.assertEqual(json.loads(generated.stdout), {
+                        "sha256": hashlib.sha256(payload).hexdigest(), "size_bytes": len(payload),
+                    })
+                    wake = Wake.load(package)
+                    self.assertEqual(wake.metadata["phrase"], phrase)
+                    self.assertEqual(wake.metadata["phones"], phones)
+                    self.assertEqual(wake.threshold, 2.0)
+                    python = json.loads(cli("detect", package, reference).stdout)
+                    self.assertTrue(python["events"])
+                    if rust := os.environ.get("MINTWAKEWORD_RUST_BIN"):
+                        proc = subprocess.run([rust, str(package), str(reference)], capture_output=True,
+                                              text=True, check=True)
+                        native = json.loads(proc.stdout)
+                        self.assertEqual(native["duration_s"], python["duration_s"])
+                        self.assertAlmostEqual(native["best_distance"], python["best_distance"], places=7)
+                        self.assertEqual(len(native["events"]), len(python["events"]))
+                        for a, b in zip(native["events"], python["events"], strict=True):
+                            for field in ("start_s", "end_s", "emitted_s", "distance"):
+                                self.assertAlmostEqual(a[field], b[field], places=7)
+
+    def test_generate_explicit_phones_accept_non_ascii_label(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            package = Path(temp) / "manual.wake"
+            cli("generate", "\tHey No\u0301va 2!\n", "--phones", "hh ey n ow v ax", "-o", package)
+            wake = Wake.load(package)
+            self.assertEqual(wake.metadata["phrase"], "Hey Nóva 2!")
+            self.assertEqual(wake.metadata["phones"], "hh ey n ow v ax")
+
     def test_generate_uses_requested_pronunciation(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             path = Path(temp)

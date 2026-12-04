@@ -77,7 +77,8 @@ def _text(row, key):
     return value.strip()
 
 
-def _manifest(path):
+def _manifest_records(path):
+    """Yield validated replay inputs with their original row and audio identity."""
     rows = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(rows, list) or not rows:
         raise ValueError("expected a nonempty JSON array of recordings")
@@ -108,9 +109,14 @@ def _manifest(path):
                     or any(a >= b for a, b in zip(ends, ends[1:]))):
                 raise ValueError("positive ends_s must be strictly increasing times inside the recording; negatives have none")
             spoken = _prompt(_text(row, "spoken")) if "spoken" in row else None
-            yield recording, split, kind, accent, ends, spoken
+            yield (recording, split, kind, accent, ends, spoken), row, seconds, digest
         except (OSError, ValueError) as exc:
             raise ValueError(f"manifest row {index}: {exc}") from exc
+
+
+def _manifest(path):
+    for replay_input, _, _, _ in _manifest_records(path):
+        yield replay_input
 
 
 def _summary(rows):
@@ -151,7 +157,11 @@ def pilot_prompts(target):
 
 
 def _pilot_coverage(rows, target):
-    for kind, listed in pilot_prompts(target).items():
+    required = pilot_prompts(target)
+    for index, (_, _, kind, _, ends, _) in enumerate(rows, 1):
+        if kind == "positive" and len(ends) != 1:
+            raise ValueError(f"pilot positive split row {index} requires exactly one phrase end in ends_s")
+    for kind, listed in required.items():
         expected = set(listed)
         prompts = {spoken for _, _, label, _, _, spoken in rows if label == kind}
         if prompts - expected:

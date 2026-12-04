@@ -115,6 +115,8 @@ uv run --with sherpa-onnx==1.13.0 --with sentencepiece==0.2.3 \
 
 This uses the same speaker-disjoint manifest checks, near-miss counts, and background-audio exposure estimates as the `.wake` benchmark. The reported latency is decoder emission time relative to an annotation, not wall-clock or microphone latency.
 
+For the four-phrase follow-up to [issue #8](https://github.com/suhaasbadada/mintwakeword/issues/8), use the [offline pilot preflight](human-pilot-readiness.md) to check source and rights references, reviewed speech roles, and speaker/session disjointness across all manifests before a frozen Sherpa replay.
+
 ### Synthetic smoke test on the pilot prompts
 
 We replayed the six required prompts per target using macOS voices Daniel, Karen, and Samantha at 155 words/minute, converted to mono 16 kHz PCM16. The frozen Sherpa probe used its unchanged settings above, with only one target enrolled per run:
