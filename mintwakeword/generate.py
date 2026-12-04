@@ -31,15 +31,9 @@ def _explicit_phones(phones):
     return tokens
 
 
-def _derive_phones(flite, voice, phrase):
-    try:
-        proc = subprocess.run([flite, "-voice", voice, "-ps", "-t", phrase, "-o", "none"],
-                              capture_output=True, encoding="ascii", errors="replace",
-                              timeout=10, check=True)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f"Flite pronunciation lookup failed: {error}; supply --phones explicitly") from error
+def _segment_phones(output):
     # Reject multiple utterances and interior pauses instead of joining or dropping them.
-    lines = proc.stdout.splitlines()
+    lines = output.splitlines()
     if len(lines) == 1:
         segments = lines[0].split()
         tokens = segments[1:-1]
@@ -48,8 +42,7 @@ def _derive_phones(flite, voice, phrase):
     raise ValueError(AUTO_PHONES_ERROR)
 
 
-def compile_phrase(phrase, phones=None, threshold=DEFAULT_THRESHOLD, voice=VOICE):
-    """Compile text with a Flite pronunciation, or use caller-supplied phones verbatim in order."""
+def _pronunciation_input(phrase, phones):
     if phones is None:
         phrase = phrase.strip(" ")
         if len(phrase) > 200 or not TEXT_PHRASE.fullmatch(phrase):
@@ -61,6 +54,22 @@ def compile_phrase(phrase, phones=None, threshold=DEFAULT_THRESHOLD, voice=VOICE
         if not phrase or len(phrase.encode()) > 200 or any(not c.isprintable() for c in phrase):
             raise ValueError("phrase must be printable, nonempty and at most 200 UTF-8 bytes")
         tokens = _explicit_phones(phones)
+    return phrase, tokens
+
+
+def _derive_phones(flite, voice, phrase):
+    try:
+        proc = subprocess.run([flite, "-voice", voice, "-ps", "-t", phrase, "-o", "none"],
+                              capture_output=True, encoding="ascii", errors="replace",
+                              timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"Flite pronunciation lookup failed: {error}; supply --phones explicitly") from error
+    return _segment_phones(proc.stdout)
+
+
+def compile_phrase(phrase, phones=None, threshold=DEFAULT_THRESHOLD, voice=VOICE):
+    """Compile text with a Flite pronunciation, or use caller-supplied phones verbatim in order."""
+    phrase, tokens = _pronunciation_input(phrase, phones)
     threshold = check_threshold(threshold)
     if voice not in VOICES:
         raise ValueError("unsupported Flite voice")

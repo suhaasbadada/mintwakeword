@@ -18,7 +18,7 @@ async function setup() {
     if (!response.ok) throw new Error(`Unable to load ${path}`);
     py.FS.writeFile(path, new Uint8Array(await response.arrayBuffer()));
   }));
-  py.runPython("from bridge import validate, generate, replay");
+  py.runPython("from bridge import validate, validate_segments, generate, replay");
   return {py, flite};
 }
 
@@ -26,12 +26,13 @@ self.onmessage = async ({data}) => {
   try {
     const {py, flite} = await (engine ??= setup().catch(error => { engine = undefined; throw error; }));
     if (data.kind === "generate") {
-      const [label, phones] = JSON.parse(call(py, "validate", data.phrase, data.phones));
+      const [label, override] = JSON.parse(call(py, "validate", data.phrase, data.phones));
+      const phones = override ?? call(py, "validate_segments", flite.ccall("derive", "string", ["string"], [label]));
       if (flite.ccall("render", "number", ["string"], [phones])) throw new Error("Flite could not render those phones.");
       py.FS.writeFile("render.wav", flite.FS.readFile("/reference.wav"));
       call(py, "generate", label, phones);
       const wake = py.FS.readFile("generated.wake"), wav = py.FS.readFile("generated.wav");
-      self.postMessage({wake, wav}, [wake.buffer, wav.buffer]);
+      self.postMessage({wake, wav, label, phones}, [wake.buffer, wav.buffer]);
     } else if (data.kind === "replay") {
       py.FS.writeFile("test.wake", data.wake);
       py.FS.writeFile("test.wav", data.wav);

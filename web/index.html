@@ -18,15 +18,15 @@
       <form id="generator">
         <label for="preset">Start with an example</label>
         <select id="preset"><option>Hey Nova</option><option>Hey Luna</option><option>Hey Max</option><option>Hey Plum</option><option>Hey Free</option><option>Custom</option></select>
-        <label for="phrase">Phrase label</label>
+        <label for="phrase">Wake phrase</label>
         <input id="phrase" value="Hey Nova" maxlength="200" required>
-        <label for="phones">Pronunciation <small>· Flite phones</small></label>
-        <input id="phones" value="hh ey n ow v ax" maxlength="250" spellcheck="false" required>
-        <p class="hint">The phones control what the detector listens for. Editing the label alone does not change the pronunciation.</p>
+        <label for="phones">Flite phones <small>· optional pronunciation override</small></label>
+        <input id="phones" maxlength="250" spellcheck="false" placeholder="Leave blank for automatic pronunciation" aria-describedby="pronunciationHelp">
+        <p class="hint" id="pronunciationHelp">Automatic pronunciation accepts English letters and spaces. An override controls the sound; the phrase then becomes a label.</p>
         <button>Generate .wake</button>
       </form>
       <div id="downloads" hidden>
-        <p id="artifact"></p><audio id="reference" controls preload="none"></audio>
+        <p id="artifact"></p><p id="usedPhones" class="hint"></p><audio id="reference" controls preload="none"></audio>
         <p><a id="downloadWake" download>Download .wake</a> · <a id="downloadWav" download>Reference WAV</a></p>
       </div>
     </section>
