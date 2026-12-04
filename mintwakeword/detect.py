@@ -47,6 +47,8 @@ class Event:
 class Detector:
     """Push mono 16 kHz little-endian PCM16 bytes, call finish once per stream."""
 
+    _quantize = staticmethod(quantize)
+
     def __init__(self, wake: Wake, threshold=None):
         stored_threshold = check_threshold(wake.threshold)
         self.threshold = stored_threshold if threshold is None else check_threshold(threshold)
@@ -109,7 +111,7 @@ class Detector:
             if not np.any(live):
                 continue
             ix = ix[live]
-            score = dtw(self._template, quantize(history[indices[live]]))
+            score = dtw(self._template, self._quantize(history[indices[live]]))
             better = score < scores[ix]
             scores[ix[better]] = score[better]
             lengths[ix[better]] = n
