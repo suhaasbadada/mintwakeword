@@ -19,6 +19,13 @@ def contains_phrase(transcript, phrase):
                                 for i in range(len(spoken) - len(phrase) + 1))
 
 
+def transcribe(model, samples):
+    segments, _ = model.transcribe(samples, language='en', beam_size=1, temperature=0,
+                                   without_timestamps=True, vad_filter=False,
+                                   condition_on_previous_text=False)
+    return ' '.join(segment.text for segment in segments)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('model', type=Path, help='path to an already-downloaded CTranslate2 model')
@@ -36,10 +43,7 @@ def main():
     for path in args.wavs:
         samples = audio(path)
         start = time.perf_counter()
-        segments, _ = model.transcribe(samples, language='en', beam_size=1, temperature=0,
-                                       without_timestamps=True, vad_filter=False,
-                                       condition_on_previous_text=False)
-        transcript = ' '.join(segment.text for segment in segments)
+        transcript = transcribe(model, samples)
         print(json.dumps(dict(wav=str(path), detected=contains_phrase(transcript, phrase),
                               seconds=time.perf_counter() - start)), flush=True)
 
