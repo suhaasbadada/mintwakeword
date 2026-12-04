@@ -83,7 +83,7 @@ function controls() {
 }
 
 function request(data) {
-  const activeWorker = worker ??= new Worker(new URL("preset-worker.js", import.meta.url), {type: "module"});
+  const activeWorker = worker ??= new Worker(new URL("preset-worker.js?v=shared-model-retry", import.meta.url), {type: "module"});
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => fail(new Error("The browser engine timed out. Try again.")), 90000);
     function fail(error) {
@@ -92,7 +92,7 @@ function request(data) {
       if (worker === activeWorker) worker = undefined;
       reject(error);
     }
-    activeWorker.onerror = () => fail(new Error("Could not start the browser engine."));
+    activeWorker.onerror = () => fail(new Error("Could not start the browser engine. Check your connection and try again."));
     activeWorker.onmessage = ({data}) => {
       clearTimeout(timer);
       if (data.error) reject(new Error(data.error));
@@ -194,14 +194,14 @@ async function capture(phrase, context, feed) {
     await context.audioWorklet.addModule(new URL('mic-worklet.js?v=flush-tail', import.meta.url));
   } catch (error) {
     console.error('Microphone worklet failed to load', error);
-    throw new Error('Could not load the microphone engine. Refresh the page and retry. For the local preview, check that its server is running.');
+    throw new Error('Could not load the microphone engine. Check your connection and try again. For the local preview, check that its server is running.');
   }
   status("Waiting for microphone permission…");
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
   catch (error) {
     if (error.name === "NotAllowedError") throw new Error("Microphone access was blocked. Allow it in your browser and try again.");
-    if (error.name === "NotFoundError" || error.name === "NotReadableError") throw new Error("No usable microphone. Check your input device or try a WAV file.");
+    if (error.name === "NotFoundError" || error.name === "NotReadableError") throw new Error("No usable microphone. Check your input device and try again.");
     throw error;
   }
   try {
@@ -355,7 +355,6 @@ $("generator").onsubmit = event => {
       await context.resume();
       if (phones) await requestPhonemes('prepare', phones);
       else await request({phrase});
-      remember(phrase, phones);
       status("Preparing the microphone…");
       const {report, recording} = await capture(phrase, context, phones ? null : async samples => {
         const result = await request({phrase, samples});
@@ -366,6 +365,7 @@ $("generator").onsubmit = event => {
         report.events = detected ? [{}] : [];
       }
       show(report, phrase, phones, recording);
+      remember(phrase, phones);
     } finally { await context.close(); }
   }).then(() => { if (!$("record").disabled) $("record").focus(); });
 };

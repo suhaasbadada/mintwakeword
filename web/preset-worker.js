@@ -3,11 +3,14 @@ import { loadData } from '@sherpaw/preloader';
 import { phraseText, phraseTokens } from './phrase.js';
 
 let spotter, active, vocabulary, delivered = 0;
+const downloadError = 'Could not load the speech model. Check your connection and try again.';
 
 async function load(name) {
-  const response = await fetch(new URL(name, import.meta.url));
-  if (!response.ok) throw new Error('Could not download the speech model. Please try again.');
-  return response;
+  try {
+    const response = await fetch(new URL(name, import.meta.url));
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await (name.endsWith('.json') ? response.json() : response.arrayBuffer());
+  } catch (cause) { throw new Error(downloadError, {cause}); }
 }
 
 self.onmessage = async ({data}) => {
@@ -15,13 +18,13 @@ self.onmessage = async ({data}) => {
     const {samples} = data;
     const phrase = phraseText(data.phrase);
     const pronunciation = phraseText(data.pronunciation || phrase).toUpperCase();
-    vocabulary ??= await load('preset-vocabulary.json').then(r => r.json());
+    vocabulary ??= await load('preset-vocabulary.json');
     if (active !== pronunciation) {
       const keywords = [{label: 'wake', matches: [{tokens: phraseTokens(pronunciation, vocabulary)}]}];
       if (!spotter) {
         const [module, data, metadata] = await Promise.all([
-          initKWSModule(), load('preset-model.data').then(r => r.arrayBuffer()),
-          load('preset-model.json').then(r => r.json()),
+          initKWSModule().catch(cause => { throw new Error(downloadError, {cause}); }),
+          load('preset-model.data'), load('preset-model.json'),
         ]);
         loadData({module, data, metadata});
         const model = {encoder: '/encoder.onnx', decoder: '/decoder.onnx', joiner: '/joiner.onnx', tokens: '/tokens.txt'};
