@@ -2,7 +2,7 @@
 
 **Pick a phrase. Mint a wake word. Skip the training run.**
 
-Generate a tiny `.wake` file from a phrase and explicit pronunciation, then detect it offline without training a model for each phrase. MintWakeWord matches compact MFCC templates with dynamic time warping. A `.wake` is MintWakeWord data, not a TFLite, ONNX, or Porcupine model.
+Generate a tiny `.wake` file from a typed English phrase, then detect it offline without training a model for each phrase. MintWakeWord matches compact MFCC templates with dynamic time warping. A `.wake` is MintWakeWord data, not a TFLite, ONNX, or Porcupine model.
 
 **Status: experimental.** Synthesized replay works, but the held-out human-speech pilot did not meet its miss-rate target, and accuracy across accents is unverified. Do not rely on it for always-on detection yet. See [the evaluation notes](docs/evaluation.md).
 
@@ -12,13 +12,24 @@ Run these commands from the repository root. Use [`uv`](https://docs.astral.sh/u
 
 ```sh
 uv sync --locked
-uv run mintwakeword generate 'Hey Nova' --phones 'hh ey n ow v ax' \
+uv run --offline --no-sync mintwakeword generate 'Hey Nova' \
   -o hey_nova.wake --reference-wav reference.wav
-uv run mintwakeword detect hey_nova.wake reference.wav
+uv run --offline --no-sync mintwakeword detect hey_nova.wake reference.wav
 cargo run --locked --release --manifest-path rust/Cargo.toml -- hey_nova.wake reference.wav
 ```
 
-Run `generate` twice with the same inputs and toolchain and compare its printed SHA-256. Only the phones are synthesized; the phrase is a label. Use lowercase Flite US English phone names, not raw IPA or stress-marked ARPAbet. See the [evaluation notes](docs/evaluation.md) for the example's size and the tuned pilot setup.
+After setup, generation uses only the installed Flite executable and a built-in voice. It does not download voices or send phrase text to a service. The first Rust build may fetch dependencies; use `cargo run --offline` once they are cached, or run the built binary directly.
+
+Without `--phones`, Flite guesses a US English pronunciation. This mode accepts up to 200 ASCII letters and spaces after trimming outer spaces, with at least one letter. It rejects digits, punctuation (including apostrophes and hyphens), non-ASCII text and other whitespace. The result must be one utterance with 2–40 supported phones and no internal pauses, and the synthesized template must fit the v1 frame limits. Flite may guess names, acronyms, or ambiguous words incorrectly. Listen to the optional `--reference-wav` to check the result.
+
+To choose the pronunciation yourself or use a label outside the text-mode restrictions:
+
+```sh
+uv run --offline --no-sync mintwakeword generate 'Hey Nova' --phones 'hh ey n ow v ax' \
+  -o hey_nova.wake --reference-wav reference.wav
+```
+
+With `--phones`, the phrase is only a label and the compiler skips text pronunciation. Use lowercase Flite US English phones, not raw IPA or stress-marked ARPAbet. Both modes synthesize the selected phones and produce the same `.wake` v1 format. Repeating generation with the same inputs and toolchain should give the same printed SHA-256. Replaying the synthesized reference checks compatibility, not accuracy on human speech. See the [evaluation notes](docs/evaluation.md) for the human pilot results.
 
 If you request `--reference-wav`, use two distinct regular files for the outputs. Paired generation prepares both outputs in memory and updates existing files in place using their existing write permissions. It does not create files through dangling symlinks. If opening one destination fails after the other was created, an empty file can remain. An interruption or write failure can still leave an unmatched pair.
 

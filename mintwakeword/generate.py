@@ -16,24 +16,63 @@ PHONES = frozenset("aa ae ah ao aw ax ay b ch d dh eh er ey f g hh ih iy jh k l 
 VOICE = "kal16"
 VOICES = (VOICE, "awb")
 DEFAULT_THRESHOLD = 2.0  # Experimental; not calibrated on human recordings.
+TEXT_PHRASE = re.compile(r"[A-Za-z]+(?: +[A-Za-z]+)*")
+AUTO_PHONES_ERROR = "Flite did not return one pronunciation with 2–40 supported phones; supply --phones explicitly"
 
 
-def _pronunciation(phrase, phones):
-    phrase = unicodedata.normalize("NFC", phrase.strip())
-    if not phrase or len(phrase.encode()) > 200 or any(not c.isprintable() for c in phrase):
-        raise ValueError("phrase must be printable, nonempty and at most 200 UTF-8 bytes")
+def _valid_phones(tokens):
+    return 2 <= len(tokens) <= 40 and set(tokens) <= PHONES
+
+
+def _explicit_phones(phones):
     tokens = phones.split()
-    if not 2 <= len(tokens) <= 40 or not set(tokens) <= PHONES:
+    if not _valid_phones(tokens):
         raise ValueError("expected 2–40 Flite US English phones (e.g. hh ey n ow v ax); no stress digits or IPA")
+    return tokens
+
+
+def _segment_phones(output):
+    # Reject multiple utterances and interior pauses instead of joining or dropping them.
+    lines = output.splitlines()
+    if len(lines) == 1:
+        segments = lines[0].split()
+        tokens = segments[1:-1]
+        if segments[:1] == segments[-1:] == ["pau"] and _valid_phones(tokens):
+            return tokens
+    raise ValueError(AUTO_PHONES_ERROR)
+
+
+def _pronunciation_input(phrase, phones):
+    if phones is None:
+        phrase = phrase.strip(" ")
+        if len(phrase) > 200 or not TEXT_PHRASE.fullmatch(phrase):
+            raise ValueError("automatic pronunciation requires 1–200 ASCII letters and spaces; "
+                             "supply --phones explicitly for other phrase labels")
+        tokens = None
+    else:
+        phrase = unicodedata.normalize("NFC", phrase.strip())
+        if not phrase or len(phrase.encode()) > 200 or any(not c.isprintable() for c in phrase):
+            raise ValueError("phrase must be printable, nonempty and at most 200 UTF-8 bytes")
+        tokens = _explicit_phones(phones)
     return phrase, tokens
 
 
-def compile_phrase(phrase, phones, threshold=DEFAULT_THRESHOLD, voice=VOICE):
-    phrase, tokens = _pronunciation(phrase, phones)
+def _derive_phones(flite, voice, phrase):
+    try:
+        proc = subprocess.run([flite, "-voice", voice, "-ps", "-t", phrase, "-o", "none"],
+                              capture_output=True, encoding="ascii", errors="replace",
+                              timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"Flite pronunciation lookup failed: {error}; supply --phones explicitly") from error
+    return _segment_phones(proc.stdout)
+
+
+def compile_phrase(phrase, phones=None, threshold=DEFAULT_THRESHOLD, voice=VOICE):
+    """Compile text with a Flite pronunciation, or use caller-supplied phones verbatim in order."""
+    phrase, tokens = _pronunciation_input(phrase, phones)
     threshold = check_threshold(threshold)
     if voice not in VOICES:
         raise ValueError("unsupported Flite voice")
-    sequence = " ".join(tokens)
     flite = shutil.which("flite")
     if flite is None:
         raise ValueError("generation requires Flite 2.2 on PATH")
@@ -44,6 +83,9 @@ def compile_phrase(phrase, phones, threshold=DEFAULT_THRESHOLD, voice=VOICE):
     if not any(line.startswith("Voices available:") and voice in line.partition(":")[2].split()
                for line in voices.stdout.splitlines()):
         raise ValueError(f"Flite voice {voice!r} is not available")
+    if tokens is None:
+        tokens = _derive_phones(flite, voice, phrase)
+    sequence = " ".join(tokens)
     with tempfile.TemporaryDirectory(prefix="mintwakeword-") as temp:
         filename = Path(temp) / "reference.wav"
         proc = subprocess.run([flite, "-voice", voice, "-ps", "-p", sequence, "-o", str(filename)],

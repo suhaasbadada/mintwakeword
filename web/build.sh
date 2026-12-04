@@ -16,7 +16,7 @@ libs=(build/*/lib/libflite.a)
 emcc -O2 --no-entry -Iinclude "$root/web/flite.c" -L"$(dirname "${libs[0]}")" \
   -lflite_cmu_us_kal16 -lflite_usenglish -lflite_cmulex -lflite \
   -sMODULARIZE -sEXPORT_NAME=createFlite -sENVIRONMENT=worker \
-  -sEXPORTED_FUNCTIONS=_render -sEXPORTED_RUNTIME_METHODS=ccall,FS \
+  -sEXPORTED_FUNCTIONS=_render,_derive -sEXPORTED_RUNTIME_METHODS=ccall,FS \
   -o "$out/flite.js"
 cp COPYING "$out/flite-COPYING.txt"
 cp "$root"/web/{index.html,style.css,app.js,worker.js,bridge.py} "$out/"

@@ -7,13 +7,23 @@ import numpy as np
 
 from mintwakeword.audio import read_pcm, wav_samples, write_wav
 from mintwakeword.detect import scan_wav_stream
-from mintwakeword.generate import DEFAULT_THRESHOLD, VOICE, _compile_pcm, _pronunciation
+from mintwakeword.generate import DEFAULT_THRESHOLD, VOICE, _compile_pcm, _pronunciation_input, _segment_phones
 from mintwakeword.package import Wake
 
 
 def validate(phrase, phones):
-    label, tokens = _pronunciation(phrase, phones)
-    return json.dumps([label, " ".join(tokens)])
+    try:
+        label, tokens = _pronunciation_input(phrase, phones if phones.strip() else None)
+    except ValueError as error:
+        raise ValueError(str(error).replace("--phones", "the Flite phones field")) from None
+    return json.dumps([label, " ".join(tokens) if tokens is not None else None])
+
+
+def validate_segments(segments):
+    try:
+        return " ".join(_segment_phones(segments))
+    except ValueError as error:
+        raise ValueError(str(error).replace("--phones", "the Flite phones field")) from None
 
 
 def generate(label, phones):

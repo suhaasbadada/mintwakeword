@@ -1,5 +1,4 @@
 const $ = id => document.getElementById(id);
-const presets = {"Hey Nova":"hh ey n ow v ax", "Hey Luna":"hh ey l uw n ax", "Hey Max":"hh ey m ae k s", "Hey Plum":"hh ey p l ah m", "Hey Free":"hh ey f r iy"};
 const limit = 8 * 1024 * 1024;
 let worker, generated, links = [], busy = false;
 
@@ -110,7 +109,7 @@ async function capture() {
 $("preset").onchange = () => {
   const name = $("preset").value;
   $("phrase").value = name === "Custom" ? "" : name;
-  $("phones").value = presets[name] ?? "";
+  $("phones").value = "";
   $("phrase").focus();
 };
 for (const id of ["phrase", "phones"]) $(id).oninput = () => { $("preset").value = "Custom"; };
@@ -127,7 +126,8 @@ $("generator").onsubmit = event => {
       $(id).download = `${name}.${ext}`;
     }
     $("reference").src = links[1];
-    $("artifact").textContent = `${$("phrase").value.trim()} · ${generated.wake.length} bytes`;
+    $("artifact").textContent = `${generated.label} · ${generated.wake.length} bytes`;
+    $("usedPhones").textContent = `Flite phones used: ${generated.phones}`;
     $("downloads").hidden = false;
     $("package").value = "";
     status("Generated. Download the package or try a test.");
