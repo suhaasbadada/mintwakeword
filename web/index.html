@@ -5,18 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MintWakeWord</title>
   <link rel="stylesheet" href="style.css?v=pronunciation">
-  <script type="module" src="app.js?v=phrase-pause"></script>
+  <script type="module" src="app.js?v=shared-model-retry"></script>
 </head>
 <body>
 <main>
   <header>MintWakeWord</header>
   <h1>Test a wake word</h1>
-  <p class="intro">Pick a phrase or type your own. No training or audio uploads.</p>
+  <p class="intro">Pick a phrase or type your own. Both use the same English speech model in your browser, with no training or audio uploads.</p>
     <section aria-label="Wake-word test">
       <form id="generator">
         <div id="phraseChoices" role="group" aria-label="Saved and example phrases"></div>
         <label for="phrase">Wake phrase</label>
-        <input id="phrase" value="Hey Nova" maxlength="64" autocomplete="off" spellcheck="false" required aria-describedby="micHint">
+        <input id="phrase" value="Hey Nova" maxlength="64" autocomplete="off" spellcheck="false" required aria-describedby="phraseHint micHint">
+        <p class="hint" id="phraseHint">Use up to 64 English letters and spaces, e.g. Hello Mint.</p>
         <div id="phoneField" hidden>
           <label for="pronunciation">Pronunciation (Flite phones) <span class="hint">· Optional</span></label>
           <input id="pronunciation" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="hh ey n iy ow" aria-describedby="phoneHelp">
@@ -27,7 +28,7 @@
           <button id="deletePhrase" type="button" class="secondary" hidden>Delete saved phrase</button>
         </div>
       </form>
-      <p class="hint" id="micHint">Say it once when prompted. Testing saves new phrases on this device.</p>
+      <p class="hint" id="micHint">Say it once when prompted. Completed tests save new phrases on this device.</p>
       <p id="status" role="status" aria-live="polite"></p>
       <canvas id="waveform" width="640" height="64" aria-hidden="true" hidden></canvas>
       <button id="finish" type="button" class="secondary" hidden>Finish</button>
@@ -41,7 +42,8 @@
         <ol id="history" aria-labelledby="historyTitle"></ol>
       </div>
     </section>
-  <p class="hint">Experimental: clear speech can still be missed. This is a short recording test, not an always-on listener.</p>
+  <p class="hint">The first test downloads the speech model. After it loads, detection runs on this device. The website is not installed for offline reopening.</p>
+  <p class="hint">Experimental: clear speech can still be missed. This is a short microphone test, not an always-on listener or a way to create a <code>.wake</code> file.</p>
   <footer><a href="https://github.com/suhaasbadada/mintwakeword#readme">Source and CLI tools</a> · <a href="preset-runtime-LICENSE.txt">Runtime license</a> · <a href="preset-model-README.md">Model notice</a></footer>
 </main>
 </body>
