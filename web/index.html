@@ -6,6 +6,7 @@
   <title>MintWakeWord</title>
   <link rel="stylesheet" href="style.css?v=listen">
   <script type="module" src="app.js?v=listen"></script>
+  <script type="module" src="offline.js"></script>
 </head>
 <body>
 <main>
@@ -29,7 +30,7 @@
           <button id="deletePhrase" type="button" class="secondary" hidden>Delete saved phrase</button>
         </div>
       </form>
-      <p class="hint" id="micHint"><b>Test</b> once with playback, or <b>Listen</b> for repeated matches without saving audio. Listening stops when you leave this tab. Both modes save phrases on this device.</p>
+      <p class="hint" id="micHint"><b>Test</b> once with playback, or <b>Listen</b> for repeated matches without saving audio. Keep this tab visible to listen. Both modes save phrases on this device.</p>
       <p id="status" role="status" aria-live="polite"></p>
       <div id="session" hidden>
         <output id="count"></output>

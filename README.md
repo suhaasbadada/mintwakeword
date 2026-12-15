@@ -8,6 +8,8 @@ Generate a tiny `.wake` file from a phrase and explicit pronunciation, then dete
 
 ## Try it
 
+[Open the browser listener](https://suhaasbadada.github.io/mintwakeword/) to test a phrase once or count repeated detections in a visible tab. Wait for **Ready offline** before disconnecting. The [browser app](web/README.md) uses a shared English speech model, separate from the `.wake` workflow below.
+
 Run these commands from the repository root. Use [`uv`](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.11–3.13 and install Flite 2.2 on `PATH` with `kal16` available (`brew install flite` on macOS, or `sudo apt install flite` on Ubuntu 24.04). For the Rust replay command, use a current stable Rust toolchain. The Rust runtime needs neither Python nor Flite; Flite is only used to generate packages.
 
 ```sh
