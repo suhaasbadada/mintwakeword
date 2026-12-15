@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MintWakeWord</title>
-  <link rel="stylesheet" href="style.css?v=pronunciation">
-  <script type="module" src="app.js?v=shared-model-retry"></script>
+  <link rel="stylesheet" href="style.css?v=listen">
+  <script type="module" src="app.js?v=listen"></script>
+  <script type="module" src="offline.js"></script>
 </head>
 <body>
 <main>
-  <header>MintWakeWord</header>
-  <h1>Test a wake word</h1>
+  <header>MintWakeWord <span id="offline" role="status">Checking offline access…</span></header>
+  <h1>Listen for a wake word</h1>
   <p class="intro">Pick a phrase or type your own. Both use the same English speech model in your browser, with no training or audio uploads.</p>
     <section aria-label="Wake-word test">
       <form id="generator">
@@ -21,15 +22,20 @@
         <div id="phoneField" hidden>
           <label for="pronunciation">Pronunciation (Flite phones) <span class="hint">· Optional</span></label>
           <input id="pronunciation" maxlength="128" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="hh ey n iy ow" aria-describedby="phoneHelp">
-          <p class="hint" id="phoneHelp">For Hey Neo: <code>hh ey n iy ow</code>. Separate alternate pronunciations with <code>|</code> (up to four). Uses the experimental phoneme detector; leave blank for the shared speech model.</p>
+          <p class="hint" id="phoneHelp">For Hey Neo: <code>hh ey n iy ow</code>. Separate alternate pronunciations with <code>|</code> (up to four). Experimental detector for Test only; leave blank to Listen with the shared speech model.</p>
         </div>
         <div class="test-actions">
           <button type="submit" id="record" disabled>Test</button>
+          <button type="button" id="listen" disabled>Listen</button>
           <button id="deletePhrase" type="button" class="secondary" hidden>Delete saved phrase</button>
         </div>
       </form>
-      <p class="hint" id="micHint">Say it once when prompted. Completed tests save new phrases on this device.</p>
+      <p class="hint" id="micHint"><b>Test</b> once with playback, or <b>Listen</b> for repeated matches without saving audio. Keep this tab visible to listen. Both modes save phrases on this device.</p>
       <p id="status" role="status" aria-live="polite"></p>
+      <div id="session" hidden>
+        <output id="count"></output>
+        <button id="stop" type="button">Stop</button>
+      </div>
       <canvas id="waveform" width="640" height="64" aria-hidden="true" hidden></canvas>
       <button id="finish" type="button" class="secondary" hidden>Finish</button>
       <div id="result" hidden>
@@ -38,12 +44,12 @@
         <div id="playback" hidden><label for="recorded">What the microphone captured</label><audio id="recorded" controls preload="none"></audio></div>
       </div>
       <div id="historyBox" hidden>
-        <div class="history-head"><h2 id="historyTitle">Recent attempts</h2><button id="clearHistory" type="button" class="secondary">Clear</button></div>
+        <div class="history-head"><h2 id="historyTitle">Recent activity</h2><button id="clearHistory" type="button" class="secondary">Clear</button></div>
         <ol id="history" aria-labelledby="historyTitle"></ol>
       </div>
     </section>
-  <p class="hint">The first test downloads the speech model. After it loads, detection runs on this device. The website is not installed for offline reopening.</p>
-  <p class="hint">Experimental: clear speech can still be missed. This is a short microphone test, not an always-on listener or a way to create a <code>.wake</code> file.</p>
+  <p class="hint">Keep this page online until it says “Ready offline” to reopen it without a connection. Clearing site data removes offline access.</p>
+  <p class="hint">Experimental: the model can miss speech or trigger by mistake. It does not use or create <code>.wake</code> files.</p>
   <footer><a href="https://github.com/suhaasbadada/mintwakeword#readme">Source and CLI tools</a> · <a href="preset-runtime-LICENSE.txt">Runtime license</a> · <a href="preset-model-README.md">Model notice</a></footer>
 </main>
 </body>
