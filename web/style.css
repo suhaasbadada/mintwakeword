@@ -9,7 +9,13 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { width: min(100% - 32px, 580px); margin: auto; padding: 28px 0 48px; }
-header { font-weight: 750; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-weight: 750; }
+#offline { font-size: .85rem; font-weight: 500; color: var(--muted); }
+#offline[data-ready] { color: #126041; }
+#session { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; background: #edf6ef; border-radius: 8px; padding: 12px; }
+#count { font-weight: 700; font-variant-numeric: tabular-nums; }
+#listen { background: #126041; border-color: #126041; min-height: 46px; }
+#stop { background: #9e3024; border-color: #9e3024; }
 h1 { margin: 34px 0 0; font-size: clamp(2rem, 7vw, 3rem); line-height: 1.12; letter-spacing: -.04em; }
 .intro { margin: 10px 0 24px; color: var(--muted); }
 section { padding: clamp(14px, 4vw, 22px); border: 1px solid var(--line); border-radius: 10px; background: white; }

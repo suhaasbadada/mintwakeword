@@ -1,4 +1,5 @@
 import { phraseText } from './phrase.js';
+import { listen } from './listen.js';
 
 const $ = id => document.getElementById(id);
 const presets = ["Hey Nova", "Hey Luna", "Hey Max", "Hey Plum", "Hey Free"];
@@ -67,6 +68,8 @@ function choose() {
   $("pronunciation").value = localPreview ? item?.micPhones ?? "" : "";
   markSelection();
   $("result").hidden = true;
+  $("session").hidden = true;
+  controls();
   status("");
 }
 
@@ -79,22 +82,31 @@ function status(message, error = false) {
 function controls() {
   for (const element of $("generator").elements) element.disabled = busy;
   $("record").disabled = busy || !micAvailable;
+  $("listen").disabled = busy || !micAvailable || Boolean($("pronunciation").value.trim());
   $("clearHistory").disabled = busy;
 }
 
-function request(data) {
+function request(data, signal) {
+  signal?.throwIfAborted();
   const activeWorker = worker ??= new Worker(new URL("preset-worker.js?v=shared-model-retry", import.meta.url), {type: "module"});
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => fail(new Error("The browser engine timed out. Try again.")), 90000);
-    function fail(error) {
+    const cancel = () => fail(signal.reason);
+    signal?.addEventListener('abort', cancel, {once: true});
+    function cleanup() {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      activeWorker.onmessage = activeWorker.onerror = null;
+    }
+    function fail(error) {
+      cleanup();
       activeWorker.terminate();
       if (worker === activeWorker) worker = undefined;
       reject(error);
     }
     activeWorker.onerror = () => fail(new Error("Could not start the browser engine. Check your connection and try again."));
     activeWorker.onmessage = ({data}) => {
-      clearTimeout(timer);
+      cleanup();
       if (data.error) reject(new Error(data.error));
       else resolve(data);
     };
@@ -119,6 +131,7 @@ async function requestPhonemes(action, phones, body) {
 async function task(message, work) {
   if (busy) return;
   busy = true;
+  $("session").hidden = true;
   $("result").hidden = true;
   $("playback").hidden = true;
   if (recordingUrl) {
@@ -186,24 +199,28 @@ function encodeWav(samples) {
     return {bytes, quiet: peak < 0.015};
 }
 
-async function capture(phrase, context, feed) {
-  // Allow a brief gap between words; stopping on the first pause can clip
-  // the name out of a multiword phrase like “Hey … Nova”.
-  const pauseSamples = (phrase.includes(' ') ? 0.9 : 0.5) * 16000;
+async function microphone(context, signal) {
   try {
-    await context.audioWorklet.addModule(new URL('mic-worklet.js?v=flush-tail', import.meta.url));
+    await context.audioWorklet.addModule(new URL('mic-worklet.js?v=listen', import.meta.url));
   } catch (error) {
     console.error('Microphone worklet failed to load', error);
     throw new Error('Could not load the microphone engine. Check your connection and try again. For the local preview, check that its server is running.');
   }
+  signal?.throwIfAborted();
   status("Waiting for microphone permission…");
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+  try { return await navigator.mediaDevices.getUserMedia({audio: true}); }
   catch (error) {
     if (error.name === "NotAllowedError") throw new Error("Microphone access was blocked. Allow it in your browser and try again.");
     if (error.name === "NotFoundError" || error.name === "NotReadableError") throw new Error("No usable microphone. Check your input device and try again.");
     throw error;
   }
+}
+
+async function capture(phrase, context, feed) {
+  // Allow a brief gap between words; stopping on the first pause can clip
+  // the name out of a multiword phrase like “Hey … Nova”.
+  const pauseSamples = (phrase.includes(' ') ? 0.9 : 0.5) * 16000;
+  const stream = await microphone(context);
   try {
     if (context.sampleRate !== 16000) throw new Error('This browser did not provide 16 kHz microphone audio.');
     const source = context.createMediaStreamSource(stream);
@@ -332,6 +349,8 @@ $("deletePhrase").onclick = () => {
 };
 $("phrase").oninput = choose;
 $("pronunciation").oninput = () => {
+  controls();
+  $("session").hidden = true;
   $("result").hidden = true;
   status("");
 };
@@ -341,6 +360,35 @@ $("clearHistory").onclick = () => {
   $("historyBox").hidden = true;
   $("record").focus();
 };
+$("listen").onclick = () => task("Loading the speech model…", async () => {
+  const phrase = phraseText($("phrase").value);
+  let count = 0;
+  $("count").textContent = "0 detections";
+  $("session").hidden = $("stop").hidden = false;
+  $("stop").focus();
+  try {
+    await listen({
+      stop: $("stop"), microphone,
+      feed: (samples, signal) => request({phrase, samples}, signal),
+      ready() {
+        remember(phrase, "");
+        status(`Listening for “${phrase}”…`);
+      },
+      hit() {
+        count++;
+        $("count").textContent = `${count} detection${count === 1 ? "" : "s"}`;
+        record({hit: true, label: phrase});
+      },
+    });
+    status("Listening stopped.");
+  } finally {
+    worker?.terminate();
+    worker = undefined;
+    $("stop").hidden = true;
+    if (!count) $("session").hidden = true;
+  }
+}).then(() => $("listen").focus());
+
 $("generator").onsubmit = event => {
   event.preventDefault();
   if (!micAvailable || busy) return;
